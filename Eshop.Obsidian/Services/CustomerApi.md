@@ -65,7 +65,7 @@ See [GuestCheckout](../Decisions/GuestCheckout.md). `GuestOrderPlacedHandler` (f
 3. `SendSetPasswordEmailAsync`: `PUT users/{id}/execute-actions-email` with `VERIFY_EMAIL` and `UPDATE_PASSWORD`,
    `client_id` and `redirect_uri` from `GuestAccounts:*` (`eshop-client`, `http://localhost:8080/`), lifespan 24 h.
 4. `customer.guest-account-ready` (`GuestAccountReady(Email, UserId)`, `EShop.CustomerApi.Contracts`) into the outbox
-   (producer `customerapi`), saved by the consumer with the inbox row; this service's `OutboxPublisher` sends it.
+   saved by the consumer with the inbox row; this service's `OutboxPublisher` sends it.
 
 Keycloak cannot join the transaction: a crash after the email and before the commit sends the email again.
 
