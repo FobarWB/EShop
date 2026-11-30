@@ -1,6 +1,6 @@
 ---
 type: topic
-verified: 2026-11-17
+verified: 2026-11-30
 issue: 9
 ---
 
@@ -33,15 +33,16 @@ Rules for writing tests: [.claude/rules/testing.md](../../.claude/rules/testing.
 ## Applied in this project
 
 - `tests/EShop.<Service>.Tests.Unit` and `tests/EShop.<Service>.Tests.Integration`; shared helpers in
-  `tests/EShop.Tests.Common`: `TestDatabase` (PostgreSQL container or override, `_test` guard, migrations, reset, seeding)
-  and `EShopApiFactory` (in-memory API that is checked to use the test database).
+  `tests/EShop.Tests.Common`: `TestDatabase<TContext>` (PostgreSQL container or override, `_test` guard, the migrations
+  of its context, reset of its schema, seeding) and `EShopApiFactory<TEntryPoint, TContext>` (in-memory API that is
+  checked to use the test database).
 - An API test changes a service of the in-memory API with `factory.WithWebHostBuilder(... ConfigureTestServices ...)`,
-  e.g. `services.ConfigureDbContext<EShopDbContext>(o => o.AddInterceptors(...))` for the race tests.
+  e.g. `services.ConfigureDbContext<CatalogDbContext>(o => o.AddInterceptors(...))` for the race tests.
 - API tests sign in without Keycloak: `EShopApiFactory` makes `TestAuthHandler` the default scheme; a test client
   becomes a user with `client.AsUser(id, roles)` or `client.AsAdmin()` (headers `X-Test-User` / `X-Test-Roles`),
   a client without them stays anonymous (#41).
 - Lifetimes: database fixture once per test project (assembly fixture: starts the container, runs `MigrateAsync`),
-  API factory once per test class (class fixture), `TRUNCATE` of all tables before each test. Test projects run in
+  API factory once per test class (class fixture), `TRUNCATE` of the tables of its schema before each test. Test projects run in
   parallel on separate containers; tests inside a project run sequentially.
 - xUnit v3 and Vitest run on their current platforms: Microsoft.Testing.Platform (`global.json`) and
   `@angular/build:unit-test`. Coverage: `Microsoft.Testing.Extensions.CodeCoverage` + ReportGenerator (`tests/coverage.ps1`).
@@ -88,6 +89,9 @@ Rules for writing tests: [.claude/rules/testing.md](../../.claude/rules/testing.
 - **The cost is start-up**: CategoryApi took about 30 s in the full parallel run on its container and 5 s alone through
   the override; the difference is the container start and migrations on an empty database, mostly under the load of
   the other projects. For a quick loop on one project (e.g. mutation checks), the override on compose is faster.
+- **The tests act as an application role** (#86): `TestDatabase` migrates as the container's superuser, then creates
+  `<database>_app` with the services' rights; `CreateContext`, `ConnectionString` and the API factory use it,
+  `ResetAsync` (`TRUNCATE`) the superuser. On the override server the tests keep `eshop_test` (no `CREATEROLE`).
 
 ## Keycloak and guest checkout tests (#45)
 
@@ -105,3 +109,29 @@ Rules for writing tests: [.claude/rules/testing.md](../../.claude/rules/testing.
 - **Mutation checks by test class**: a whole test project starts its containers again for every broken change; running
   only the affected project (or class) keeps a round of breakages at a few minutes. Watch the parser: a breakage that
   does not compile shows no test count at all and must not be read as "passed".
+
+## Saga tests (#76)
+
+- **A lock race, deterministic**: the first reservation keeps its transaction open, the second must not finish within
+  300 ms, then the first commits and the second is rejected. Without `FOR UPDATE` the second finishes at once.
+- **A helper that opens a transaction disposes it when the action throws**: otherwise its row locks outlive the test,
+  and every following test waits 30 s in its reset. Found by a deliberate breakage.
+- **Client: a throwing `afterEach` poisons the run.** `httpTesting.verify()` that throws stops the hooks after it,
+  so Angular's TestBed reset does not run, and the following specs (also other files) fail with "Cannot configure the
+  test module". One real failure shows as many. Open: [#82](https://github.com/FobarWB/EShop/issues/82).
+- **Polling with `vi.useFakeTimers()`** and `advanceTimersByTime`. `timer(0)` also waits for an advance, so "delay 0" is
+  no breakage the tests can see; break by calling directly.
+- **`HasDefaultValue` and null again**: a product seeded without a price got 0 and was reserved (see [EfCore](EfCore.md)).
+
+## A DbContext per test project (#77)
+
+- **Generic fixtures**: `TestDatabase<TContext>` builds its options with `UseServiceNpgsql<TContext>`, as the service
+  does, and creates the schema with `MigrateAsync`; the messaging tests override it with `EnsureCreated` for their
+  test-only model.
+- **Reset by schema**: the tables come from `pg_tables WHERE schemaname = <schema>` (without `__EFMigrationsHistory`),
+  quoted with `format('%I.%I')` and emptied in one `TRUNCATE … RESTART IDENTITY CASCADE`.
+- **Tests across services went with the shared model**: what another service does with its copy is that service's test.
+- **A key is seen failing in the migration, not in the model**: the test database comes from `MigrateAsync`, so
+  removing the key from `OnModelCreating` changes nothing. The check removed it from `InitialCreate` and restored the file.
+- **A new key changes other tests' seeds**: `cart_items → cart_products` made the order-event tests seed the product
+  copies first.

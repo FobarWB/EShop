@@ -8,13 +8,26 @@
 #   docker compose --profile app down            stop everything (data stays in the named volumes)
 name: eshop
 
+# One database per bounded context (#78) with two roles (#86): the owner (DDL) for the migrator only, and <name>_app
+# (data rights only) for the services. The migrator gets the five owners, each service only its database's app role.
+# Host "postgres" is the service name on the compose network. GSSAPI is off: the .NET images have no Kerberos library.
+x-databases:
+  catalog: &catalog-db Host=postgres;Port=5432;Database=catalog;Username=catalog_app;Password=${CATALOG_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  cart: &cart-db Host=postgres;Port=5432;Database=cart;Username=cart_app;Password=${CART_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  ordering: &ordering-db Host=postgres;Port=5432;Database=ordering;Username=ordering_app;Password=${ORDERING_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  customer: &customer-db Host=postgres;Port=5432;Database=customer;Username=customer_app;Password=${CUSTOMER_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  notification: &notification-db Host=postgres;Port=5432;Database=notification;Username=notification_app;Password=${NOTIFICATION_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  catalog-owner: &catalog-owner-db Host=postgres;Port=5432;Database=catalog;Username=catalog;Password=${CATALOG_DB_PASSWORD};GssEncryptionMode=Disable
+  cart-owner: &cart-owner-db Host=postgres;Port=5432;Database=cart;Username=cart;Password=${CART_DB_PASSWORD};GssEncryptionMode=Disable
+  ordering-owner: &ordering-owner-db Host=postgres;Port=5432;Database=ordering;Username=ordering;Password=${ORDERING_DB_PASSWORD};GssEncryptionMode=Disable
+  customer-owner: &customer-owner-db Host=postgres;Port=5432;Database=customer;Username=customer;Password=${CUSTOMER_DB_PASSWORD};GssEncryptionMode=Disable
+  notification-owner: &notification-owner-db Host=postgres;Port=5432;Database=notification;Username=notification;Password=${NOTIFICATION_DB_PASSWORD};GssEncryptionMode=Disable
+
 # Shared settings of the API containers (YAML anchor, merged with <<: below).
 x-api: &api
   profiles: [app]
   environment: &api-environment
     ASPNETCORE_ENVIRONMENT: Development
-    # Host "postgres" is the service name on the compose network. GSSAPI is off: the .NET images have no Kerberos library.
-    ConnectionStrings__EShop: Host=postgres;Port=5432;Database=eshop;Username=eshop;Password=${ESHOP_DB_PASSWORD};GssEncryptionMode=Disable
     # Tokens are issued for http://localhost:8180 (Authority in appsettings.json), but inside the network
     # Keycloak is keycloak:8080: the signing keys are read through the internal address.
     Authentication__MetadataAddress: http://keycloak:8080/realms/eshop/.well-known/openid-configuration
@@ -40,7 +53,18 @@ services:
     image: postgres:18
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      ESHOP_DB_PASSWORD: ${ESHOP_DB_PASSWORD:?Set ESHOP_DB_PASSWORD in .env}
+      # Read by db/init/ on the first start: the owner and the application role of each database.
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Set CATALOG_DB_PASSWORD in .env}
+      CART_DB_PASSWORD: ${CART_DB_PASSWORD:?Set CART_DB_PASSWORD in .env}
+      ORDERING_DB_PASSWORD: ${ORDERING_DB_PASSWORD:?Set ORDERING_DB_PASSWORD in .env}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD:?Set CUSTOMER_DB_PASSWORD in .env}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?Set NOTIFICATION_DB_PASSWORD in .env}
+      CATALOG_APP_DB_PASSWORD: ${CATALOG_APP_DB_PASSWORD:?Set CATALOG_APP_DB_PASSWORD in .env}
+      CART_APP_DB_PASSWORD: ${CART_APP_DB_PASSWORD:?Set CART_APP_DB_PASSWORD in .env}
+      ORDERING_APP_DB_PASSWORD: ${ORDERING_APP_DB_PASSWORD:?Set ORDERING_APP_DB_PASSWORD in .env}
+      CUSTOMER_APP_DB_PASSWORD: ${CUSTOMER_APP_DB_PASSWORD:?Set CUSTOMER_APP_DB_PASSWORD in .env}
+      NOTIFICATION_APP_DB_PASSWORD: ${NOTIFICATION_APP_DB_PASSWORD:?Set NOTIFICATION_APP_DB_PASSWORD in .env}
+      ESHOP_TEST_DB_PASSWORD: ${ESHOP_TEST_DB_PASSWORD:?Set ESHOP_TEST_DB_PASSWORD in .env}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set KEYCLOAK_DB_PASSWORD in .env}
     ports:
       # Also on ::1: on Windows "localhost" tries ::1 first, and a refused connection costs ~2 s before the
@@ -54,7 +78,7 @@ services:
       # Runs once, on the first start with an empty volume.
       - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d eshop"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -156,15 +180,32 @@ services:
     image: ghcr.io/fobarwb/eshop-migrator:${ESHOP_TAG:-local}
     build:
       context: .
-      dockerfile: src/EShop.Data/Dockerfile
+      dockerfile: db/migrator/Dockerfile
     environment:
-      ConnectionStrings__EShop: Host=postgres;Port=5432;Database=eshop;Username=eshop;Password=${ESHOP_DB_PASSWORD};GssEncryptionMode=Disable
+      # Each bundle connects as the owner of its database: the only role allowed DDL (#86).
+      ConnectionStrings__Catalog: *catalog-owner-db
+      ConnectionStrings__Cart: *cart-owner-db
+      ConnectionStrings__Ordering: *ordering-owner-db
+      ConnectionStrings__Customer: *customer-owner-db
+      ConnectionStrings__Notification: *notification-owner-db
     depends_on:
       postgres:
         condition: service_healthy
 
   productapi:
     <<: *api
+    environment:
+      # The anchor's environment is replaced, not merged: repeated in full, plus the service's database.
+      <<: *api-environment
+      ConnectionStrings__Catalog: *catalog-db
+    # The anchor's depends_on is replaced, not merged: repeated in full, plus the broker of the outbox publisher.
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     image: ghcr.io/fobarwb/eshop-productapi:${ESHOP_TAG:-local}
     build:
       context: .
@@ -172,6 +213,10 @@ services:
 
   categoryapi:
     <<: *api
+    environment:
+      # The same database as productapi: one bounded context, two services.
+      <<: *api-environment
+      ConnectionStrings__Catalog: *catalog-db
     image: ghcr.io/fobarwb/eshop-categoryapi:${ESHOP_TAG:-local}
     build:
       context: .
@@ -179,6 +224,17 @@ services:
 
   shoppingcart:
     <<: *api
+    environment:
+      <<: *api-environment
+      ConnectionStrings__Cart: *cart-db
+    # Repeated in full as for productapi, plus the broker of the product-event consumer.
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     image: ghcr.io/fobarwb/eshop-shoppingcart:${ESHOP_TAG:-local}
     build:
       context: .
@@ -187,8 +243,9 @@ services:
   orderapi:
     <<: *api
     environment:
-      # The anchor's environment is replaced, not merged: repeated in full, plus the Keycloak Admin API.
+      # The anchor's environment is replaced, not merged: repeated in full, plus the database and the Keycloak Admin API.
       <<: *api-environment
+      ConnectionStrings__Ordering: *ordering-db
       KeycloakAdmin__OrderApi__BaseUrl: http://keycloak:8080
       KeycloakAdmin__OrderApi__ClientSecret: ${ORDERAPI_KEYCLOAK_SECRET}
     # The anchor's depends_on is replaced, not merged: repeated in full, plus the broker of the outbox publisher.
@@ -207,8 +264,9 @@ services:
   customerapi:
     <<: *api
     environment:
-      # The anchor's environment is replaced, not merged: repeated in full, plus the Keycloak Admin API.
+      # The anchor's environment is replaced, not merged: repeated in full, plus the database and the Keycloak Admin API.
       <<: *api-environment
+      ConnectionStrings__Customer: *customer-db
       KeycloakAdmin__CustomerApi__BaseUrl: http://keycloak:8080
       KeycloakAdmin__CustomerApi__ClientSecret: ${CUSTOMERAPI_KEYCLOAK_SECRET}
     # Repeated in full as for orderapi, plus the broker of the guest-order consumer and the outbox publisher.
@@ -233,7 +291,7 @@ services:
       dockerfile: src/EShop.NotificationService/Dockerfile
     environment:
       # Not the x-api anchor: no Keycloak and no /health endpoint for the HTTP health check.
-      ConnectionStrings__EShop: Host=postgres;Port=5432;Database=eshop;Username=eshop;Password=${ESHOP_DB_PASSWORD};GssEncryptionMode=Disable
+      ConnectionStrings__Notification: *notification-db
       RabbitMq__Host: rabbitmq
       RabbitMq__Password: ${RABBITMQ_PASSWORD}
       Smtp__Host: mailpit

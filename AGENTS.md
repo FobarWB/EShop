@@ -10,27 +10,32 @@ Roadmap: issue #17. Planning: GitHub Project "Eshop" (owner `FobarWB`).
 
 | Path | Purpose | Local URL |
 |---|---|---|
-| `src/EShop.ProductApi/` | Products REST API | https://localhost:5002 |
+| `src/EShop.ProductApi/` | Products REST API; publishes `product.changed` / `product.deleted`; reserves and returns the stock of orders (consumes `order.placed` / `order.cancelled`) | https://localhost:5002 |
 | `src/EShop.CategoryApi/` | Categories REST API | https://localhost:5003 |
-| `src/EShop.ShoppingCart/` | Shopping cart REST API | https://localhost:5004 |
-| `src/EShop.OrderApi/` | Orders REST API: checkout from the cart, guest checkout with an email; consumes `customer.guest-account-ready` | https://localhost:5005 |
+| `src/EShop.ShoppingCart/` | Shopping cart REST API; keeps a product replica (`cart_products`) fed by product events; takes confirmed orders out of the cart (`order.confirmed`) | https://localhost:5004 |
+| `src/EShop.OrderApi/` | Orders REST API: checkout with the client's lines priced from its product replica (`order_products`), guest checkout with an email; confirms or rejects orders on the stock answer; consumes `customer.guest-account-ready` | https://localhost:5005 |
 | `src/EShop.CustomerApi/` | Customer REST API: the signed-in user's phone and saved shipping addresses; creates the Keycloak accounts of guest orders (consumes `order.guest-placed`) | https://localhost:5006 |
 | `src/EShop.ClientApp/` | Angular 22 SPA; `nginx.conf` and `Dockerfile` of the client container | http://localhost:4200 (`ng serve`), http://localhost:8080 (compose profile `app`) |
-| `src/EShop.Data/` | EF Core `EShopDbContext`, `AddEShopDbContext()`, migrations (namespace `EShop.Data`); `Dockerfile` of the migrator | — |
-| `src/EShop.Data.Entities/` | EF Core entities (namespace `EShop.Data.Entities`) | — |
+| `src/EShop.Catalog.Data/` | The catalog's EF Core `CatalogDbContext` (schema `catalog`), its entities and migrations: one bounded context, used by ProductApi and CategoryApi | — |
+| `src/EShop.Persistence/` | The EF Core setup of a service's DbContext: `AddServiceDbContext<TContext>()`, `UseServiceNpgsql` (its schema, migrations history and search path), `IServiceDbContext` | — |
 | `src/EShop.NotificationService/` | Worker: consumes order events from RabbitMQ, sends emails through Mailpit (SMTP localhost:1025); `Dockerfile` of the worker container | — |
-| `src/EShop.Messaging/` | Shared event infrastructure for all services: publishing through the transactional outbox (one producer name per service), consuming with inbox, retries and DLQ (`MessageConsumer` + one `IMessageHandler` per service), RabbitMQ connection and topology | — |
-| `src/EShop.OrderApi.Contracts/` | Events published by OrderApi (`OrderPlaced`, `OrderCancelled`, `GuestOrderPlaced`): the contract its consumers deserialize | — |
+| `src/EShop.Messaging/` | Shared event infrastructure for all services: publishing through the transactional outbox (one publisher per database), consuming with inbox, retries and DLQ (`MessageConsumer` + one `IMessageHandler` per service), RabbitMQ connection and topology | — |
+| `src/EShop.OrderApi.Contracts/` | Events published by OrderApi (`OrderPlaced`, `OrderConfirmed`, `OrderRejected`, `OrderCancelled`, `GuestOrderPlaced`): the contract its consumers deserialize | — |
 | `src/EShop.CustomerApi.Contracts/` | Events published by CustomerApi (`GuestAccountReady`) | — |
+| `src/EShop.ProductApi.Contracts/` | Events published by ProductApi (`ProductChanged`, `ProductDeleted`, `StockReserved`, `StockRejected`) | — |
 | `src/EShop.ServiceDefaults/` | Shared API setup: JWT validation `AddEShopAuthentication()`, `User.GetUserId()` (token `sub`), Keycloak Admin API client `AddKeycloakAdminClient()` (service account, one settings section per API) | — |
 | `tests/` | xUnit unit and integration tests per service, shared helpers `EShop.Tests.Common`, `coverage.ps1` | — |
 | `docker-compose.yml` | Local environment: PostgreSQL 18, pgAdmin, Keycloak, RabbitMQ and Mailpit; with the profile `app` also the migrator, the five APIs, the notification service and the client (settings in `.env`, template `.env.example`) | pgAdmin: http://localhost:5050, Keycloak: http://localhost:8180, RabbitMQ: http://localhost:15672, Mailpit: http://localhost:8025 |
 | `keycloak/realms/` | Realm `eshop`, imported on Keycloak's first start: clients, role `admin`, development users `admin`/`admin1234` and `customer`/`customer1234` (local only, never on a server) | — |
-| `db/` | Northwind data for PostgreSQL (`northwind-data.sql`) and its generator `convert-northwind.ps1`; container init script `db/init/`, pgAdmin server list `db/pgadmin/` | — |
+| `db/` | Northwind data for PostgreSQL, one file per schema (`northwind-catalog.sql`, `northwind-ordering.sql`), and their generator `convert-northwind.ps1`; the migrator `db/migrator/`; container init script `db/init/`, pgAdmin server list `db/pgadmin/` | — |
 | `archive/` | **Archived** SQL Server-era code: `Northwind.Mvc` (not in `EShop.sln`, not built) and `Northwind4SQLServer.sql`. Do not change; see `archive/README.md`. | — |
 | `Eshop.Obsidian/` | Obsidian knowledge vault: service notes, decisions, learning notes | — |
 
-- All APIs share one database through the common DbContext.
+- A database per bounded context (`catalog`, `cart`, `ordering`, `customer`, `notification`, #78), each with its own
+  DbContext, migrations and a schema of the same name (#77), and two roles (#86): the owner `<name>` (DDL), used by
+  the migrator only, and `<name>_app` (data rights only), used by the services; no other role may connect.
+  ProductApi and CategoryApi share `catalog`. A service's DbContext, entities and migrations
+  live in its `Data/` folder, the catalog's in `src/EShop.Catalog.Data/`.
 - The Angular services call relative URLs (`/api/products`); the server that delivered the page forwards them:
   `ng serve` through `src/EShop.ClientApp/proxy.conf.json`, the client container through `nginx.conf`.
 - API ports are set by `applicationUrl` in each project's `Properties/launchSettings.json` and duplicated
@@ -68,9 +73,12 @@ GitHub is the source of truth for progress; do not copy task status into files.
 - Database: PostgreSQL 18 in Docker (`docker-compose.yml`, see Database). The Windows service `postgresql-x64-18`
   is stopped (startup type Manual); its client tools (`psql`, `pg_dump`) in `C:\Program Files\PostgreSQL\18\bin`
   (not on `PATH`) still work against the container.
-- The APIs read `ConnectionStrings:EShop` from configuration. Locally it comes from user-secrets
-  (`UserSecretsId` `eshop`, shared by the five APIs and NotificationService); it is never committed.
-  The same user-secrets hold `RabbitMq:Password` (the value of `RABBITMQ_PASSWORD` in `.env`) for OrderApi, CustomerApi and NotificationService,
+- Each service reads the connection string of its database, `ConnectionStrings:<Catalog|Cart|Ordering|Customer|Notification>`
+  (`IServiceDbContext.ConnectionStringName`). Locally they come from user-secrets (`UserSecretsId` `eshop`, shared by the
+  five APIs and NotificationService, so every service sees all five locally; compose gives each container only its own);
+  they are never committed. They connect as `<name>_app` with `<NAME>_APP_DB_PASSWORD` from `.env`; the owner's
+  `<NAME>_DB_PASSWORD` is for the migrator and `dotnet ef database update --connection` only.
+  The same user-secrets hold `RabbitMq:Password` (the value of `RABBITMQ_PASSWORD` in `.env`) for ProductApi, ShoppingCart, OrderApi, CustomerApi and NotificationService,
   and the Keycloak client secrets `KeycloakAdmin:OrderApi:ClientSecret` and `KeycloakAdmin:CustomerApi:ClientSecret`
   (the values of `ORDERAPI_KEYCLOAK_SECRET` and `CUSTOMERAPI_KEYCLOAK_SECRET` in `.env`; Keycloak reads them on realm import).
 - Windows PowerShell may block `.ps1` scripts (execution policy): use `npm.cmd` or
@@ -113,50 +121,87 @@ Test rules: `.claude/rules/testing.md`. After a change, build and test the affec
 
 ## Database
 
-The schema is owned by EF Core migrations in `src/EShop.Data/Migrations`; Northwind data is loaded separately.
-`dotnet ef` needs `--startup-project`: the DbContext is configured in the API's `Program.cs`.
+Each schema is owned by the EF Core migrations of its DbContext; Northwind data is loaded separately.
 
-First-time setup (the first `docker compose up` creates the role `eshop` with `CREATEDB` and the database `eshop`,
-and the role and database `keycloak`, see `db/init/`):
+| DbContext | Project (`--project`) | Schema | Migrations |
+|---|---|---|---|
+| `CatalogDbContext` | `src/EShop.Catalog.Data` | `catalog` | `Migrations/` |
+| `CartDbContext` | `src/EShop.ShoppingCart` | `cart` | `Data/Migrations/` |
+| `OrderingDbContext` | `src/EShop.OrderApi` | `ordering` | `Data/Migrations/` |
+| `CustomerDbContext` | `src/EShop.CustomerApi` | `customer` | `Data/Migrations/` |
+| `NotificationDbContext` | `src/EShop.NotificationService` | `notification` | `Data/Migrations/` |
+
+`dotnet ef` needs no `--startup-project`: each project has an `IDesignTimeDbContextFactory`, so no service starts.
+Commands that connect (`database update`) need `--connection '<connection string>'`; without it the factory uses
+`Host=localhost;Database=<schema>` with no password.
+
+First-time setup (the first `docker compose up` creates per bounded context a database, its owner and its application
+role, the role `eshop_test` with `CREATEDB`, and the role and database `keycloak`, see `db/init/`):
 
 ```powershell
-Copy-Item .env.example .env          # set the passwords; ESHOP_DB_PASSWORD is the password of the role eshop
+Copy-Item .env.example .env          # set the passwords: <NAME>_DB_PASSWORD of the owner <name>, <NAME>_APP_DB_PASSWORD of <name>_app
 docker compose up -d                 # PostgreSQL + pgAdmin + Keycloak + RabbitMQ + Mailpit; docker compose ps shows them as "healthy"
-dotnet user-secrets set "ConnectionStrings:EShop" 'Host=localhost;Port=5432;Database=eshop;Username=eshop;Password=<password>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Catalog" 'Host=localhost;Port=5432;Database=catalog;Username=catalog_app;Password=<CATALOG_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Cart" 'Host=localhost;Port=5432;Database=cart;Username=cart_app;Password=<CART_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Ordering" 'Host=localhost;Port=5432;Database=ordering;Username=ordering_app;Password=<ORDERING_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Customer" 'Host=localhost;Port=5432;Database=customer;Username=customer_app;Password=<CUSTOMER_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Notification" 'Host=localhost;Port=5432;Database=notification;Username=notification_app;Password=<NOTIFICATION_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
 dotnet user-secrets set "RabbitMq:Password" '<RABBITMQ_PASSWORD from .env>' --project src/EShop.ProductApi
-dotnet ef database update --project src/EShop.Data --startup-project src/EShop.ProductApi
-docker compose cp db/northwind-data.sql postgres:/tmp/northwind-data.sql                                   # empty database only
-docker compose exec postgres psql -U eshop -d eshop -v ON_ERROR_STOP=1 -f /tmp/northwind-data.sql
+docker compose run --rm --build migrator                                                                   # the five databases
+docker compose cp db/northwind-catalog.sql postgres:/tmp/northwind-catalog.sql                             # empty schemas only
+docker compose cp db/northwind-ordering.sql postgres:/tmp/northwind-ordering.sql
+docker compose exec postgres psql -U catalog -d catalog -v ON_ERROR_STOP=1 -f /tmp/northwind-catalog.sql
+docker compose exec postgres psql -U ordering -d ordering -v ON_ERROR_STOP=1 -f /tmp/northwind-ordering.sql
+docker compose --profile app up -d --build --wait                                                          # the APIs and the client
 ```
 
-The data is loaded with the container's `psql` (no local PostgreSQL needed); copying the file avoids piping it through
+The infrastructure starts first, so the schemas exist and hold the Northwind data before the APIs start; `docker compose up -d`
+without `--profile app` starts no API. The data is loaded with the container's `psql` (no local PostgreSQL needed; inside the
+container `psql` connects through the socket without a password); copying the files avoids piping them through
 PowerShell 5.1, which would change the encoding of non-ASCII Northwind names.
+
+The product replicas (`cart_products`, `order_products`) are filled by events, not by the SQL file: once ShoppingCart and
+OrderApi have run (they declare their queues), call `POST /api/products/events/republish` as an admin (see
+`Eshop.Obsidian/Services/ProductApi.md`). Checkout answers 409 for every product until `order_products` is filled.
 
 - `docker compose down` keeps the data (named volume `eshop_postgres-data`); `docker compose down -v` deletes it,
   and the next `up` runs `db/init/` again.
 - A volume created before Keycloak was added has no `keycloak` database (init scripts run only on an empty volume):
   `docker compose up -d postgres; docker compose exec postgres bash /docker-entrypoint-initdb.d/02-create-keycloak.sh`.
+- A volume created before #86 has no application roles: add the five `<NAME>_APP_DB_PASSWORD` to `.env`, then
+  `docker compose up -d --wait; docker compose exec postgres bash /docker-entrypoint-initdb.d/03-create-app-roles.sh`
+  (it also grants the existing tables) and point the user-secrets at `<name>_app`.
 - Keycloak keeps its state in the database `keycloak`: the realm file is imported only when the realm does not exist,
   so later changes in the admin console stay, and changes of the file need the realm deleted (or `down -v`).
-- Model change → `dotnet ef migrations add <Name> --project src/EShop.Data --startup-project src/EShop.ProductApi`.
-- In the profile `app` the one-off service `migrator` (an EF Core migrations bundle, `src/EShop.Data/Dockerfile`)
-  applies pending migrations before the APIs start; it runs on every `up`. Migrations are compiled into its image:
-  after a new migration use `--build`. Northwind data is still loaded manually (above).
-- `db/northwind-data.sql` is generated from `archive/Northwind4SQLServer.sql`; do not edit it by hand:
-  `powershell -ExecutionPolicy Bypass -File db/convert-northwind.ps1`.
+- Model change → `dotnet ef migrations add <Name> --project <project>`, with `--output-dir Data/Migrations` for the
+  services (table above). One context on the local database:
+  `dotnet ef database update --project <project> --connection '<connection string>'`.
+- In the profile `app` the one-off service `migrator` (`db/migrator/`: one EF Core migrations bundle per DbContext,
+  run in turn by `migrate.sh`, each as the owner of its database) applies pending migrations before the APIs start; it
+  runs on every `up` and stops at the first failing database. Migrations are compiled into its image: after a new
+  migration use `--build`. On an empty database each bundle first logs `Failed executing DbCommand` for
+  `SELECT … FROM <schema>."__EFMigrationsHistory"`: EF Core probes the history table, then creates it; not an error.
+  Northwind data is still loaded manually (above).
+- `db/northwind-catalog.sql` and `db/northwind-ordering.sql` are generated from `archive/Northwind4SQLServer.sql`;
+  do not edit them by hand: `powershell -ExecutionPolicy Bypass -File db/convert-northwind.ps1`. Columns the dump does
+  not have get the values the migrations of the shared database gave the loaded rows (`status` `Delivered`,
+  `revision` 0, `product_name` from the products).
 
 ### Test databases
 
 Each integration test project starts its own throwaway `postgres:18` container (Testcontainers, `TestDatabase`),
-creates and migrates its database there, `eshop_test_<project>` (e.g. `eshop_test_shoppingcart`), and empties it
-before each test. The container is removed after the run; no test database or user-secret is needed, locally or in CI.
+creates its database there, `eshop_test_<project>` (e.g. `eshop_test_shoppingcart`), applies its service's
+migrations (`TestDatabase<TContext>`) and empties the tables of that schema before each test. The container is removed after the run; no test database or user-secret is needed, locally or in CI.
+The tests act as an application role `eshop_test_<project>_app` with the rights of `db/init/03-create-app-roles.sh`
+(#86): code that needs DDL fails in the tests. Migrating and emptying the tables run as the container's superuser.
 
 Fallback for a machine without Docker, or a quick loop on one project: the environment variable
-`ConnectionStrings__EShopTests` points the tests at another server instead (on compose the role `eshop` has `CREATEDB`, `db/init/`).
+`ConnectionStrings__EShopTests` points the tests at another server instead (on compose the role `eshop_test` has `CREATEDB`, `db/init/`);
+there the tests keep that role, which cannot create the application role.
 Only the environment variable is read, not user-secrets, so a forgotten setting cannot silently replace the container:
 
 ```powershell
-$env:ConnectionStrings__EShopTests = 'Host=localhost;Port=5432;Database=eshop_test;Username=eshop;Password=<password>'
+$env:ConnectionStrings__EShopTests = 'Host=localhost;Port=5432;Database=eshop_test;Username=eshop_test;Password=<ESHOP_TEST_DB_PASSWORD from .env>'
 dotnet test --project tests/EShop.CategoryApi.Tests.Integration
 Remove-Item Env:ConnectionStrings__EShopTests
 ```

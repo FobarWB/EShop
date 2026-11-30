@@ -1,6 +1,6 @@
 ---
 type: topic
-verified: 2026-11-10
+verified: 2026-11-23
 issue: 50
 ---
 
@@ -129,15 +129,51 @@ coordinator: OrderApi → `order.guest-placed` → CustomerApi (Keycloak user, s
 - **Side effects outside the database stay at least once.** Keycloak calls and emails cannot join the transaction:
   a crash before the commit repeats them. Keycloak's find-or-create is idempotent; a second email is accepted.
 - **Two publishers on one outbox table break the order.** With `FOR UPDATE SKIP LOCKED` no row is published twice,
-  but two services' publishers take different batches, and a later event can overtake an earlier one. Each publisher
-  now takes only its own rows (`outbox_messages.producer`).
+  but two services' publishers take different batches, and a later event can overtake an earlier one. While the
+  services shared a table, `outbox_messages.producer` kept each publisher to its own rows; since #85 each database
+  has one publisher and the column is gone.
 - **Declare in the consumer, not before the host starts.** NotificationService's `TopologyInitializer` stopped the
   process without a broker; an API must keep serving HTTP. The consumer declares its queues in a loop that connects
   again every 5 s.
 - **Bind exact routing keys.** NotificationService binds `order.placed` and `order.cancelled`, not `order.*`: a new
-  event type (`order.guest-placed`) would otherwise land in its queue and go to the DLQ as unknown.
+  event type (`order.guest-placed`) would otherwise land in its queue and go to the DLQ as unknown. (Since #76:
+  `order.confirmed`, `order.rejected`, `order.cancelled`.)
 - Checked on compose: a guest order went through all three queues in about a second (three outbox rows published,
   one inbox row per consumer, all DLQs empty).
+
+## Applied in #75
+
+Product replicas fed by ProductApi's events ([DatabasePerService](../Decisions/DatabasePerService.md),
+[ShoppingCart](../Services/ShoppingCart.md)). Lessons:
+
+- **Snapshot events with a revision** make a consumer order-independent: duplicates, a republish and a reordered
+  delivery all end with the newest copy. The upsert compares revisions in SQL, so no read-then-write race.
+- **Tombstones**: a delete is a state, not an absence; without it a late snapshot re-creates the product.
+- **Events before the queue exists are lost**: the topic exchange drops what no binding matches. The replica's initial
+  data is a republish after the consumer has declared its queue.
+- Checked on compose: republish filled 77 copies; a repeated republish changed nothing (the same revisions); a price
+  change reached the cart page in about 2 s (the publisher's poll); deleting a product that was in a cart removed it
+  (`removed from 1 carts`), tombstone revision 2; all DLQs empty.
+- The first log check after the PUT showed nothing: it ran before the publisher's next poll. Eventual consistency,
+  seen by hand.
+
+## Applied in #76
+
+The checkout saga ([DatabasePerService](../Decisions/DatabasePerService.md)). Lessons:
+
+- **Choreography**: no orchestrator; each service reacts to the event before it, and each step has its compensation
+  (a cancel returns the stock). The buyer sees the eventual consistency as `Pending` for a few seconds.
+- **Bindings only grow**: dropping a routing key from the code leaves its binding in the broker, and its events keep
+  arriving (here: to the DLQ as an unknown type). `ConsumerQueue.RetiredRoutingKeys` unbinds them on start; unbinding a
+  binding that does not exist is not an error. Checked on compose: `order.placed` disappeared from
+  `notifications.order-events`.
+- **Idempotency on two levels**: the inbox stops the same message; the state stops the same fact (a reservation exists,
+  a transition is no longer allowed). Each consumer of the saga has both.
+- **Retries reorder**: a compensation can arrive before its action. A tombstone (the reservation `Cancelled`) makes the
+  late action a no-op.
+- **One inbox key per queue** for new consumers: one event bound to two queues of a service is processed by each.
+- **Latency is the outbox poll**: an order was confirmed 4.3 s after the checkout, two polls of 2 s; the work itself
+  took milliseconds (two orders for the last unit were decided 14 ms apart).
 
 ## Open questions
 

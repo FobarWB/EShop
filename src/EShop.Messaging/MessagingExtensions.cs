@@ -1,6 +1,7 @@
 using EShop.Messaging.Consumers;
 using EShop.Messaging.Outbox;
 using EShop.Messaging.RabbitMq;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -19,20 +20,21 @@ public static class MessagingExtensions
         return services;
     }
 
-    // For producers: publishes the events their transactions wrote to the outbox, only their own rows.
-    public static IServiceCollection AddOutboxPublisher(
-        this IServiceCollection services,
-        string producer
-    ) => services.AddSingleton(new OutboxProducer(producer)).AddHostedService<OutboxPublisher>();
+    // For producers: publishes the events written to the outbox of TContext. One publisher per database (#85): it
+    // publishes every pending row, whichever service wrote it, and a second one would break their order.
+    public static IServiceCollection AddOutboxPublisher<TContext>(this IServiceCollection services)
+        where TContext : DbContext => services.AddHostedService<OutboxPublisher<TContext>>();
 
-    // For consumers: a background service that delivers the messages of this queue to THandler.
-    public static IServiceCollection AddMessageConsumer<THandler>(
+    // For consumers: a background service that delivers the messages of this queue to THandler,
+    // with the inbox in TContext.
+    public static IServiceCollection AddMessageConsumer<THandler, TContext>(
         this IServiceCollection services,
         ConsumerQueue queue
     )
-        where THandler : class, IMessageHandler =>
+        where THandler : class, IMessageHandler
+        where TContext : DbContext =>
         services
             .AddScoped<THandler>()
             .AddSingleton(new ConsumerRegistration<THandler>(queue))
-            .AddHostedService<MessageConsumer<THandler>>();
+            .AddHostedService<MessageConsumer<THandler, TContext>>();
 }

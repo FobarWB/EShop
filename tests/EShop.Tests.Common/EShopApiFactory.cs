@@ -1,6 +1,6 @@
-using EShop.Data;
 using EShop.Messaging.Consumers;
 using EShop.Messaging.Outbox;
+using EShop.Persistence;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -15,12 +15,13 @@ namespace EShop.Tests.Common;
 /// <summary>
 /// Runs an API in memory (TestServer) with its connection string pointed at the test database.
 /// </summary>
-public class EShopApiFactory<TEntryPoint> : WebApplicationFactory<TEntryPoint>
+public class EShopApiFactory<TEntryPoint, TContext> : WebApplicationFactory<TEntryPoint>
     where TEntryPoint : class
+    where TContext : DbContext, IServiceDbContext
 {
-    private readonly TestDatabase _database;
+    private readonly TestDatabase<TContext> _database;
 
-    public EShopApiFactory(TestDatabase database)
+    public EShopApiFactory(TestDatabase<TContext> database)
     {
         _database = database;
     }
@@ -28,7 +29,7 @@ public class EShopApiFactory<TEntryPoint> : WebApplicationFactory<TEntryPoint>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting(
-            $"ConnectionStrings:{EShopDbContextExtensions.ConnectionStringName}",
+            $"ConnectionStrings:{TContext.ConnectionStringName}",
             _database.ConnectionString
         );
         // Tests never reach Keycloak: the test scheme becomes the default one instead of JwtBearer.
@@ -39,9 +40,11 @@ public class EShopApiFactory<TEntryPoint> : WebApplicationFactory<TEntryPoint>
             // outbox rows and call handlers directly; publishing and consuming are tested against their own broker.
             var brokerServices = services
                 .Where(d =>
-                    d.ImplementationType == typeof(OutboxPublisher)
-                    || d.ImplementationType is { IsGenericType: true } type
-                        && type.GetGenericTypeDefinition() == typeof(MessageConsumer<>)
+                    d.ImplementationType is { IsGenericType: true } type
+                    && (
+                        type.GetGenericTypeDefinition() == typeof(OutboxPublisher<>)
+                        || type.GetGenericTypeDefinition() == typeof(MessageConsumer<,>)
+                    )
                 )
                 .ToList();
             foreach (var descriptor in brokerServices)
@@ -64,7 +67,7 @@ public class EShopApiFactory<TEntryPoint> : WebApplicationFactory<TEntryPoint>
 
         // The API must never write to the development database: check what it really uses.
         using var scope = host.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<EShopDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<TContext>();
         var database = new NpgsqlConnectionStringBuilder(
             db.Database.GetConnectionString()
         ).Database;

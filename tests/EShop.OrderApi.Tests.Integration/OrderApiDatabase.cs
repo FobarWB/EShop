@@ -1,4 +1,6 @@
-using EShop.Data.Entities;
+using EShop.Messaging.Outbox;
+using EShop.OrderApi.Data;
+using EShop.OrderApi.Data.Entities;
 using EShop.Tests.Common;
 using Microsoft.EntityFrameworkCore;
 
@@ -8,38 +10,36 @@ using Microsoft.EntityFrameworkCore;
 
 namespace EShop.OrderApi.Tests.Integration;
 
-public sealed class OrderApiDatabase : TestDatabase
+public sealed class OrderApiDatabase : TestDatabase<OrderingDbContext>
 {
+    private int _lastProductId;
+
     public OrderApiDatabase()
         : base("orderapi") { }
 
-    public Task<Product> SeedProductAsync(
+    protected override OrderingDbContext NewContext(DbContextOptions<OrderingDbContext> options) =>
+        new(options);
+
+    // OrderApi's copy of a product, as ProductApi's events would store it (#76). The ids come from the events, not
+    // from a sequence: a counter keeps them unique within the run.
+    public Task<OrderProduct> SeedProductAsync(
         string name,
-        decimal unitPrice,
+        decimal? unitPrice,
         short unitsInStock,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool discontinued = false,
+        bool deleted = false
     ) =>
         SeedAsync(
-            new Product
+            new OrderProduct
             {
+                ProductId = Interlocked.Increment(ref _lastProductId),
                 ProductName = name,
                 UnitPrice = unitPrice,
                 UnitsInStock = unitsInStock,
-            },
-            cancellationToken
-        );
-
-    public Task<Cart> SeedCartAsync(
-        string userId,
-        int productId,
-        int quantity,
-        CancellationToken cancellationToken
-    ) =>
-        SeedAsync(
-            new Cart
-            {
-                UserId = userId,
-                CartItems = [new CartItem { ProductId = productId, Quantity = quantity }],
+                Discontinued = discontinued,
+                Deleted = deleted,
+                Revision = 1,
             },
             cancellationToken
         );
@@ -48,10 +48,18 @@ public sealed class OrderApiDatabase : TestDatabase
     private static readonly Dictionary<OrderStatus, OrderStatus[]> PathTo = new()
     {
         [OrderStatus.Pending] = [],
-        [OrderStatus.Paid] = [OrderStatus.Paid],
-        [OrderStatus.Shipped] = [OrderStatus.Paid, OrderStatus.Shipped],
-        [OrderStatus.Delivered] = [OrderStatus.Paid, OrderStatus.Shipped, OrderStatus.Delivered],
+        [OrderStatus.Confirmed] = [OrderStatus.Confirmed],
+        [OrderStatus.Paid] = [OrderStatus.Confirmed, OrderStatus.Paid],
+        [OrderStatus.Shipped] = [OrderStatus.Confirmed, OrderStatus.Paid, OrderStatus.Shipped],
+        [OrderStatus.Delivered] =
+        [
+            OrderStatus.Confirmed,
+            OrderStatus.Paid,
+            OrderStatus.Shipped,
+            OrderStatus.Delivered,
+        ],
         [OrderStatus.Cancelled] = [OrderStatus.Cancelled],
+        [OrderStatus.Rejected] = [OrderStatus.Rejected],
     };
 
     // An order of the user in the given status, with one line per product.
@@ -129,14 +137,5 @@ public sealed class OrderApiDatabase : TestDatabase
             .OutboxMessages.AsNoTracking()
             .OrderBy(m => m.OccurredAt)
             .ToListAsync(cancellationToken);
-    }
-
-    public async Task<Cart?> LoadCartAsync(string userId, CancellationToken cancellationToken)
-    {
-        await using var db = CreateContext();
-        return await db
-            .Carts.AsNoTracking()
-            .Include(c => c.CartItems)
-            .SingleOrDefaultAsync(c => c.UserId == userId, cancellationToken);
     }
 }

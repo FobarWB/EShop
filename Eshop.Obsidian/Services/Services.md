@@ -1,31 +1,39 @@
 ---
 type: index
-verified: 2026-11-10
+verified: 2026-11-26
 ---
 
 # Services
 
 [Home](../Home.md)
 
-All backend services share one PostgreSQL database (`eshop`) through the common DbContext.
+Each bounded context has its own PostgreSQL database, owner role and schema of the same name, with its own DbContext
+(#77, #78), and an application role `<name>_app` the services connect as (#86): `catalog` (ProductApi and CategoryApi),
+`cart`, `ordering`, `customer`, `notification`; no role may connect to another's database ([DatabasePerService](../Decisions/DatabasePerService.md)).
 Ports and database setup are in [AGENTS.md](../../AGENTS.md).
 
-- [ProductApi](ProductApi.md): products CRUD.
+- [ProductApi](ProductApi.md): products CRUD; owns the stock (reservation, #76).
 - [CategoryApi](CategoryApi.md): categories CRUD.
 - [ShoppingCart](ShoppingCart.md): carts and cart items per user.
-- [OrderApi](OrderApi.md): checkout (cart → order) and the user's orders.
+- [OrderApi](OrderApi.md): checkout (lines from the client, priced from its product replica) and the user's orders;
+  confirms them on the stock answer.
 - [CustomerApi](CustomerApi.md): the signed-in user's phone and saved shipping addresses; the accounts of guest orders.
 - [NotificationService](NotificationService.md): worker that emails the buyer on the order events from RabbitMQ.
 - [ClientApp](ClientApp.md): Angular SPA that calls the five APIs.
 
 ## Messaging
 
-OrderApi publishes `order.placed`, `order.cancelled` and `order.guest-placed`, CustomerApi `customer.guest-account-ready`,
-each through its own transactional outbox (`outbox_messages.producer`) to the topic exchange `eshop.events`.
-Three consumers, each with its own queue, inbox, delayed retries and dead letter queue: NotificationService (order
-emails), CustomerApi (guest accounts in Keycloak) and OrderApi (attaching guest orders), see
-[GuestCheckout](../Decisions/GuestCheckout.md). The mechanics are shared: `MessageConsumer` + one `IMessageHandler` per
-service in `EShop.Messaging`; contracts in `EShop.OrderApi.Contracts` and `EShop.CustomerApi.Contracts`. See
+OrderApi publishes `order.placed`, `order.confirmed`, `order.rejected`, `order.cancelled` and `order.guest-placed`,
+CustomerApi `customer.guest-account-ready`, ProductApi `product.changed`, `product.deleted` (#75), `stock.reserved` and
+`stock.rejected` (#76), each through the transactional outbox of its database (one publisher per database, #85) to the topic exchange
+`eshop.events`.
+Five consuming services, each queue with its own inbox key, delayed retries and dead letter queue: NotificationService
+(order emails), CustomerApi (guest accounts in Keycloak), OrderApi (attaching guest orders, see
+[GuestCheckout](../Decisions/GuestCheckout.md); its product replica; the stock answers), ShoppingCart (its product
+replica; confirmed orders leave the cart) and ProductApi (the stock reservation). The checkout is a saga over these
+events, see [DatabasePerService](../Decisions/DatabasePerService.md). The mechanics are shared: `MessageConsumer` + one
+`IMessageHandler` per service in `EShop.Messaging`; contracts in `EShop.OrderApi.Contracts`, `EShop.CustomerApi.Contracts`
+and `EShop.ProductApi.Contracts`. See
 [TransactionalOutbox](../Decisions/TransactionalOutbox.md), [DelayedRetryWithTtlQueues](../Decisions/DelayedRetryWithTtlQueues.md)
 and [RabbitMq](../Learning/RabbitMq.md).
 
@@ -43,7 +51,8 @@ and [RabbitMq](../Learning/RabbitMq.md).
 - Errors: `AddEShopProblemDetails()` + `app.UseExceptionHandler()` (first in the pipeline) from `EShop.ServiceDefaults`.
   Every error is `application/problem+json`; an unhandled exception is 500 without a stack trace.
   `ForeignKeyViolationHandler` maps PostgreSQL `23503` and `23001` to 409 (see [PostgreSql](../Learning/PostgreSql.md)):
-  the repositories check references before a `DELETE`, the constraint catches a concurrent request between check and write.
+  CategoryApi checks the products of a category before a `DELETE`, the constraint catches a concurrent request between
+  check and write. ProductApi no longer checks (#75): carts and orders reference products without a foreign key.
   `ConcurrencyConflictHandler` maps `DbUpdateConcurrencyException` to 409: a row changed between reading and writing
   (products carry `xmin`, see [OptimisticConcurrencyWithXmin](../Decisions/OptimisticConcurrencyWithXmin.md)).
 - Lists: `[FromQuery] PageRequest paging` (`page` ≥ 1, `pageSize` 1–100, default 20) and `PagedResponse<T>`

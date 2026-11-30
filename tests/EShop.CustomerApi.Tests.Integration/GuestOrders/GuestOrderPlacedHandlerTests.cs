@@ -1,9 +1,10 @@
 using System.Text.Json;
 using EShop.CustomerApi.Accounts;
 using EShop.CustomerApi.Contracts;
+using EShop.CustomerApi.Data.Entities;
 using EShop.CustomerApi.GuestOrders;
-using EShop.Data.Entities;
 using EShop.Messaging.Consumers;
+using EShop.Messaging.Outbox;
 using EShop.OrderApi.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -39,7 +40,6 @@ public class GuestOrderPlacedHandlerTests : IAsyncLifetime
         result.ShouldBe(HandleResult.Processed);
         _accounts.EmailsSentTo.ShouldBe(["user-7"]);
         var message = (await LoadOutboxAsync()).ShouldHaveSingleItem();
-        message.Producer.ShouldBe(CustomerApiOutbox.Producer);
         message.Type.ShouldBe(CustomerEventTypes.GuestAccountReady);
         JsonSerializer
             .Deserialize<GuestAccountReady>(message.Payload, JsonSerializerOptions.Web)
