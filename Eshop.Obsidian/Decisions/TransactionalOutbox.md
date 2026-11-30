@@ -34,10 +34,22 @@ Checkout must not wait for, or fail because of, the broker.
   order 11084 placed with the broker stopped, `attempts = 1`, published after the restart).
 - Events reach the broker up to ~2 s after the commit; consumers must expect duplicates.
 - `outbox_messages` and `inbox_messages` grow: no cleanup job yet.
-- One table for all producers while the services shared a database: the column `producer` kept each `OutboxPublisher`
-  to its own rows, so their events stayed in order. Two publishers sharing the rows through `SKIP LOCKED` would publish
-  none twice, but one could send a later event of an order before the other sent the earlier one (#45). Since #77 each
-  schema has its own `outbox_messages` and one publisher: the column separates nothing; whether it stays is [#85](https://github.com/FobarWB/EShop/issues/85).
+- While the services shared a database, one table held every producer's rows and the column `producer` kept each
+  `OutboxPublisher` to its own, so their events stayed in order (#45). Since #77 each schema has its own
+  `outbox_messages`, since #78 each bounded context its own database: [#85](https://github.com/FobarWB/EShop/issues/85)
+  removed the column, its index, `OutboxProducer` and the `*ApiOutbox` classes (migration `RemoveOutboxProducer` in
+  `catalog`, `ordering`, `customer`). Compared: keeping it guarded only against a second publisher in `catalog`, which
+  one publisher per database avoids; row locks alone were already in the query and do not keep the order.
+- Open: several instances of a producer (scaling out) need their own answer for the order, e.g. one publisher per
+  partition of the aggregate id (`hash(order_id) % N`).
+- Open ([#89](https://github.com/FobarWB/EShop/issues/89)): `ORDER BY occurred_at` fixes no order among the events
+  of one transaction (they share the time the caller took; `id` would not help, UUIDv7 is random within a
+  millisecond), and `occurred_at` is not the commit order (a long transaction can commit after a later one was
+  published). Safe today: events written together belong to different aggregates, product replicas keep the highest
+  `revision`, and the worst reordering of order events is the emails' order.
+- Checked on compose for #85: the migrator applied `RemoveOutboxProducer` to the three databases; an order placed,
+  confirmed and cancelled published `order.*`, `stock.reserved` and `product.changed`, a guest order also
+  `order.guest-placed` and `customer.guest-account-ready`, all with `attempts = 0`.
 - Since #74 the outbox and inbox belong to `EShop.Messaging` (`modelBuilder.AddOutbox()` / `AddInbox()`), and
   `OutboxPublisher<TContext>` and `MessageConsumer<THandler, TContext>` work on the service's own DbContext; the
   publisher reads the table name and schema from the model, so the schemas of #77 needed no change here.
