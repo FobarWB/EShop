@@ -138,7 +138,7 @@ confirms, up to ~2 s after the commit, in the order they occurred. Contracts in
 | `order.cancelled` | `OrderCancelled(OrderId, Email, CancelledAt)` | cancel by the buyer or an admin |
 | `order.guest-placed` | `GuestOrderPlaced(OrderId, Email, PlacedAt)` | guest checkout: CustomerApi creates the account |
 
-The outbox rows have the producer `orderapi` (`OrderApiOutbox.Producer`): this service's publisher sends only these.
+This service runs the only outbox publisher of the database `ordering` (#85).
 
 With RabbitMQ down the API keeps working: the publisher logs a warning every 2 s, the rows wait, and the client's
 automatic recovery reconnects when the broker is back. Consumers: [NotificationService](NotificationService.md)
@@ -159,7 +159,7 @@ the Northwind tables only orders reference (`customers`, `customer_demographics`
   address): a copy of the buyer's address at checkout, like the prices.
 - `outbox_messages`: `id` (UUIDv7 from code: the `MessageId`, known before the insert, appended at the end of the
   key index), `type`, `payload` (`jsonb`), `occurred_at`, `processed_at` (null = pending), `attempts`, `last_error`;
-  partial index `ix_outbox_messages_producer_occurred_at … WHERE processed_at IS NULL`.
+  partial index `ix_outbox_messages_occurred_at … WHERE processed_at IS NULL`.
 
 - `orders.user_id` (`varchar(50)`, null for the Northwind orders) and `orders.idempotency_key` (`uuid`), with a unique
   index on both. PostgreSQL treats NULLs as distinct in a unique index, so the 830 Northwind rows do not collide.
@@ -171,7 +171,6 @@ the Northwind tables only orders reference (`customers`, `customer_demographics`
   attached. `ix_orders_guest_idempotency_key` (unique, `WHERE placed_as_guest`) makes a guest's retry return its order,
   also after `user_id` was set; `ix_orders_guest_customer_email` (`WHERE placed_as_guest AND user_id IS NULL`) serves
   the attach.
-- `outbox_messages.producer` (`orderapi`, no default). The table is OrderApi's own since #77; whether the column stays is [#85](https://github.com/FobarWB/EShop/issues/85).
 - The Northwind rows come with `status` `Delivered`, `placed_as_guest` false and `product_name` from the products: the
   values the old migrations (`AddOrderLifecycle`, `AddGuestOrders`) gave them, written by `db/convert-northwind.ps1`.
 - `customer_id` (Northwind `char(5)`) stays null for new orders.

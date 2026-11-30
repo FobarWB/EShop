@@ -19,7 +19,7 @@ Roadmap: issue #17. Planning: GitHub Project "Eshop" (owner `FobarWB`).
 | `src/EShop.Catalog.Data/` | The catalog's EF Core `CatalogDbContext` (schema `catalog`), its entities and migrations: one bounded context, used by ProductApi and CategoryApi | — |
 | `src/EShop.Persistence/` | The EF Core setup of a service's DbContext: `AddServiceDbContext<TContext>()`, `UseServiceNpgsql` (its schema, migrations history and search path), `IServiceDbContext` | — |
 | `src/EShop.NotificationService/` | Worker: consumes order events from RabbitMQ, sends emails through Mailpit (SMTP localhost:1025); `Dockerfile` of the worker container | — |
-| `src/EShop.Messaging/` | Shared event infrastructure for all services: publishing through the transactional outbox (one producer name per service), consuming with inbox, retries and DLQ (`MessageConsumer` + one `IMessageHandler` per service), RabbitMQ connection and topology | — |
+| `src/EShop.Messaging/` | Shared event infrastructure for all services: publishing through the transactional outbox (one publisher per database), consuming with inbox, retries and DLQ (`MessageConsumer` + one `IMessageHandler` per service), RabbitMQ connection and topology | — |
 | `src/EShop.OrderApi.Contracts/` | Events published by OrderApi (`OrderPlaced`, `OrderConfirmed`, `OrderRejected`, `OrderCancelled`, `GuestOrderPlaced`): the contract its consumers deserialize | — |
 | `src/EShop.CustomerApi.Contracts/` | Events published by CustomerApi (`GuestAccountReady`) | — |
 | `src/EShop.ProductApi.Contracts/` | Events published by ProductApi (`ProductChanged`, `ProductDeleted`, `StockReserved`, `StockRejected`) | — |

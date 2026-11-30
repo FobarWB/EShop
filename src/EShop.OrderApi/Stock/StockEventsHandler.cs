@@ -63,7 +63,6 @@ public sealed class StockEventsHandler : IMessageHandler
 
         _db.OutboxMessages.Add(
             OutboxMessageFactory.Create(
-                OrderApiOutbox.Producer,
                 OrderEventTypes.OrderConfirmed,
                 new OrderConfirmed(
                     order.OrderId,
@@ -113,7 +112,6 @@ public sealed class StockEventsHandler : IMessageHandler
         var names = order.OrderDetails.ToDictionary(d => d.ProductId, d => d.ProductName);
         _db.OutboxMessages.Add(
             OutboxMessageFactory.Create(
-                OrderApiOutbox.Producer,
                 OrderEventTypes.OrderRejected,
                 new OrderRejected(
                     order.OrderId,

@@ -20,15 +20,10 @@ public static class MessagingExtensions
         return services;
     }
 
-    // For producers: publishes the events their transactions wrote to the outbox of TContext, only their own rows.
-    public static IServiceCollection AddOutboxPublisher<TContext>(
-        this IServiceCollection services,
-        string producer
-    )
-        where TContext : DbContext =>
-        services
-            .AddSingleton(new OutboxProducer(producer))
-            .AddHostedService<OutboxPublisher<TContext>>();
+    // For producers: publishes the events written to the outbox of TContext. One publisher per database (#85): it
+    // publishes every pending row, whichever service wrote it, and a second one would break their order.
+    public static IServiceCollection AddOutboxPublisher<TContext>(this IServiceCollection services)
+        where TContext : DbContext => services.AddHostedService<OutboxPublisher<TContext>>();
 
     // For consumers: a background service that delivers the messages of this queue to THandler,
     // with the inbox in TContext.

@@ -15,7 +15,6 @@ public static class ProductEvents
         product.Revision++;
         db.OutboxMessages.Add(
             OutboxMessageFactory.Create(
-                ProductApiOutbox.Producer,
                 ProductEventTypes.ProductChanged,
                 ToChanged(product, changedAt),
                 changedAt
@@ -26,7 +25,6 @@ public static class ProductEvents
     public static void AddDeleted(CatalogDbContext db, Product product, DateTime deletedAt) =>
         db.OutboxMessages.Add(
             OutboxMessageFactory.Create(
-                ProductApiOutbox.Producer,
                 ProductEventTypes.ProductDeleted,
                 new ProductDeleted(product.ProductId, product.Revision + 1, deletedAt),
                 deletedAt
@@ -37,7 +35,6 @@ public static class ProductEvents
     public static void AddSnapshot(CatalogDbContext db, Product product, DateTime at) =>
         db.OutboxMessages.Add(
             OutboxMessageFactory.Create(
-                ProductApiOutbox.Producer,
                 ProductEventTypes.ProductChanged,
                 ToChanged(product, at),
                 at

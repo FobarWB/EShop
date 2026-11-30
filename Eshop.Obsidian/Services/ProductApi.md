@@ -53,7 +53,7 @@ an omitted value is stored as 0 (#31).
 
 ## Events (#75)
 
-Published through the outbox (producer `productapi`, `ProductApiOutbox.Producer`) to `eshop.events`; contracts in
+Published through the outbox of `catalog` (ProductApi runs its only publisher, #85) to `eshop.events`; contracts in
 [EShop.ProductApi.Contracts](../../src/EShop.ProductApi.Contracts/).
 
 | Type | Contract | When |
