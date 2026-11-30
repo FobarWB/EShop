@@ -14,10 +14,8 @@ public static class MessagingModelBuilderExtensions
         modelBuilder.Entity<OutboxMessage>(entity =>
         {
             entity.ToTable("outbox_messages");
-            // The pending rows of one producer, oldest first: the publisher's query.
-            entity
-                .HasIndex(m => new { m.Producer, m.OccurredAt })
-                .HasFilter("processed_at IS NULL");
+            // The pending rows, oldest first: the publisher's query.
+            entity.HasIndex(m => m.OccurredAt).HasFilter("processed_at IS NULL");
         });
         return modelBuilder;
     }

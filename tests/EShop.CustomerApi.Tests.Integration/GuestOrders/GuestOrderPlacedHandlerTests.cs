@@ -40,7 +40,6 @@ public class GuestOrderPlacedHandlerTests : IAsyncLifetime
         result.ShouldBe(HandleResult.Processed);
         _accounts.EmailsSentTo.ShouldBe(["user-7"]);
         var message = (await LoadOutboxAsync()).ShouldHaveSingleItem();
-        message.Producer.ShouldBe(CustomerApiOutbox.Producer);
         message.Type.ShouldBe(CustomerEventTypes.GuestAccountReady);
         JsonSerializer
             .Deserialize<GuestAccountReady>(message.Payload, JsonSerializerOptions.Web)

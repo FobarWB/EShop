@@ -27,9 +27,10 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddServiceDbContext<CatalogDbContext>(builder.Configuration);
 
-// Product changes write events to the outbox (#75); the publisher sends them to RabbitMQ.
+// Product changes write events to the outbox (#75); the publisher sends them to RabbitMQ. It is the only publisher
+// of the catalog database: events of CategoryApi, if it ever writes some, would go through it too (#85).
 builder.Services.AddEShopMessaging(builder.Configuration);
-builder.Services.AddOutboxPublisher<CatalogDbContext>(ProductApiOutbox.Producer);
+builder.Services.AddOutboxPublisher<CatalogDbContext>();
 
 // The stock of placed orders (#76): reserved on order.placed, returned on order.cancelled.
 builder.Services.AddMessageConsumer<OrderEventsHandler, CatalogDbContext>(

@@ -132,7 +132,6 @@ public class OrderRepository : IOrderRepository
             // ProductApi returns the stock of a reserved order when it receives this event (#76).
             _db.OutboxMessages.Add(
                 OutboxMessageFactory.Create(
-                    OrderApiOutbox.Producer,
                     OrderEventTypes.OrderCancelled,
                     new OrderCancelled(order.OrderId, order.CustomerEmail, changedAt),
                     changedAt
@@ -258,7 +257,6 @@ public class OrderRepository : IOrderRepository
         // The order has its id now; the events are saved by the second SaveChanges, in the same transaction.
         _db.OutboxMessages.Add(
             OutboxMessageFactory.Create(
-                OrderApiOutbox.Producer,
                 OrderEventTypes.OrderPlaced,
                 new OrderPlaced(
                     order.OrderId,
@@ -284,7 +282,6 @@ public class OrderRepository : IOrderRepository
             // CustomerApi creates the account of this email; OrderApi then attaches the order to it.
             _db.OutboxMessages.Add(
                 OutboxMessageFactory.Create(
-                    OrderApiOutbox.Producer,
                     OrderEventTypes.GuestOrderPlaced,
                     new GuestOrderPlaced(order.OrderId, guestEmail, now),
                     now

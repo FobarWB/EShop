@@ -220,12 +220,7 @@ public class MessageConsumerTests : IAsyncLifetime
                 case Added:
                     // Only tracked: the consumer saves it with the inbox row.
                     db.OutboxMessages.Add(
-                        OutboxMessageFactory.Create(
-                            "tests",
-                            "test.result",
-                            payload,
-                            DateTime.UtcNow
-                        )
+                        OutboxMessageFactory.Create("test.result", payload, DateTime.UtcNow)
                     );
                     return HandleResult.Processed;
                 case UpdatedThenFailed:

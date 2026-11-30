@@ -103,13 +103,11 @@ public sealed class OrderEventsHandler : IMessageHandler
         _db.OutboxMessages.Add(
             shortages.Count == 0
                 ? OutboxMessageFactory.Create(
-                    ProductApiOutbox.Producer,
                     ProductEventTypes.StockReserved,
                     new StockReserved(placed.OrderId, now),
                     now
                 )
                 : OutboxMessageFactory.Create(
-                    ProductApiOutbox.Producer,
                     ProductEventTypes.StockRejected,
                     new StockRejected(placed.OrderId, shortages, now),
                     now

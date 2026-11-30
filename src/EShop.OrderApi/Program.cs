@@ -32,7 +32,7 @@ builder.Services.AddServiceDbContext<OrderingDbContext>(builder.Configuration);
 
 // The checkout and the cancellation write events to the outbox; the publisher sends them to RabbitMQ.
 builder.Services.AddEShopMessaging(builder.Configuration);
-builder.Services.AddOutboxPublisher<OrderingDbContext>(OrderApiOutbox.Producer);
+builder.Services.AddOutboxPublisher<OrderingDbContext>();
 
 // Guest orders (#45): attaches them to the account CustomerApi created.
 builder.Services.AddMessageConsumer<GuestAccountReadyHandler, OrderingDbContext>(
