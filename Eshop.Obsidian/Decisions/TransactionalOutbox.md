@@ -1,7 +1,7 @@
 ---
 type: decision
 status: accepted
-verified: 2026-11-10
+verified: 2026-11-30
 issue: 50
 ---
 
@@ -27,6 +27,10 @@ Checkout must not wait for, or fail because of, the broker.
   commit publishes again; consumers keep an **inbox** (`inbox_messages`, key `(consumer, message_id)`) and skip
   what they have processed.
 - A partial index on `occurred_at WHERE processed_at IS NULL` keeps the poll cheap however many rows were sent.
+- **One publisher per database** (#85). The publisher takes every pending row of its outbox, whichever service wrote
+  it; the rows name no producer. ProductApi runs the only publisher of `catalog`: if CategoryApi ever writes events,
+  they go through it and wait while ProductApi is down. A second publisher on the same table, or a second instance of
+  a service, would publish no row twice (`SKIP LOCKED`) but could send a later event before an earlier one.
 
 ## Consequences
 
@@ -57,3 +61,17 @@ Checkout must not wait for, or fail because of, the broker.
   background retry; MassTransit's bus outbox uses the same table + polling delivery service + inbox design, inside the
   library. Ours is the explicit version of the latter (see [UseRabbitMqClient](UseRabbitMqClient.md)).
 - References: microservices.io "Transactional outbox", "Polling publisher", "Idempotent consumer".
+
+## Performance
+
+- The poll can walk the partial index in `occurred_at` order and stop at 20 rows: no sort, no table scan, and the
+  index holds only the pending rows however many were sent. Checked with `EXPLAIN ANALYZE` (#85): on a 10-row table
+  the planner reads the one page and sorts (`Seq Scan` → `Sort`), cheaper there; with `enable_seqscan = off` the plan
+  is `Limit` → `LockRows` → `Index Scan using ix_outbox_messages_occurred_at`. Dropping `producer` changed neither:
+  one key column less in the index and a few bytes less per row.
+- The limit is the publisher, not the query: `PublishAsync` waits for the broker's confirm of each message in turn,
+  so one publisher sends about one message per round trip to RabbitMQ; the 2 s poll adds up to 2 s of latency.
+- One publisher per database shares that limit within a bounded context (CategoryApi's events, if any, behind
+  ProductApi's).
+- If it gets too slow, from simple to complex: confirm a whole batch instead of each message; a larger `BatchSize`;
+  `LISTEN/NOTIFY` instead of polling; publishers per partition of the aggregate id (order kept per aggregate).
