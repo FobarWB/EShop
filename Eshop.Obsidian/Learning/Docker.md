@@ -1,6 +1,6 @@
 ---
 type: topic
-verified: 2026-11-26
+verified: 2026-11-30
 issue: 47
 ---
 
@@ -177,17 +177,18 @@ eshop_default -e ConnectionStrings__Catalog=...`, `docker exec -it <name> bash`.
 
 ## A database per service (#78)
 
-- **Anchors on scalars**: `x-databases` holds the five connection strings once (`catalog: &catalog-db Host=…`), and
+- **Anchors on scalars**: `x-databases` holds the connection strings once (`catalog: &catalog-db Host=…`), and
   services refer to them (`ConnectionStrings__Catalog: *catalog-db`). `${…}` inside them is interpolated as anywhere in
-  the file. Each container gets only its own string, the migrator all five.
+  the file. Since #86 two per database: `&catalog-db` (`catalog_app`) for the services, `&catalog-owner-db` for the
+  migrator, which keeps the variable name `ConnectionStrings__Catalog`, so `migrate.sh` did not change.
 - **`environment` of a service replaces the anchor's**, it is not merged: every API repeats `<<: *api-environment` and
   adds its database. `docker compose --env-file <file> --profile app config` shows the result without starting anything.
 - **Init scripts run only on an empty volume**: changing `db/init/` needs `down -v` (or running the script by hand).
+  A new script for an existing volume (`03-create-app-roles.sh`, #86) runs by hand after `up -d` recreated the
+  container with the new variables; `${POSTGRES_USER:-postgres}`, since `docker exec` does not set it.
 - **Profiles after `down -v`**: `docker compose up -d` brings back only the infrastructure; the APIs need
   `--profile app up`, and `--build` after a change of the shared libraries (the old images read `ConnectionStrings__EShop`).
 
 ## Open questions
 
 - Pin exact image versions (`postgres:18.x`) or follow the major tag; who updates them (Dependabot can).
-- Separate roles: the migrator as the database owner, the APIs with data rights only
-  ([#86](https://github.com/FobarWB/EShop/issues/86); #78 gave each database its own owner role).

@@ -1,7 +1,7 @@
 ---
 type: decision
 status: accepted
-verified: 2026-11-26
+verified: 2026-11-30
 issue: 77
 ---
 
@@ -147,10 +147,38 @@ rests on one transaction over three services' data.
 - **Compose**: `x-databases` anchors; each container gets only its string, the migrator all five, and each bundle runs as
   its database's owner.
 - Not in #78: the services connect as the owner of their database (DDL and data with one role); a role with data rights
-  only, the migrator as the owner, follows in [#86](https://github.com/FobarWB/EShop/issues/86).
+  only, the migrator as the owner, follows in [#86](https://github.com/FobarWB/EShop/issues/86) (see Refined in #86).
   `outbox_messages.producer` moved to [#85](https://github.com/FobarWB/EShop/issues/85) and removed there.
 - Checked: init script on a throwaway `postgres:18` (`cart` → `catalog`: `permission denied … CONNECT`, a password with a
   quote); 457 tests; on compose after `down -v`: five databases, no table in `public`, the migrator's second run applied
   nothing, each database held connections of its own role only, republish filled both replicas (77 rows each); order
   11078 of 2 × Chai confirmed, the email arrived, the cancel returned the stock once (`Released`, 39); outboxes empty,
   all eight DLQs empty.
+
+## Refined in #86
+
+- **Two roles per database**: the owner `<name>` keeps DDL and is used by the migrator alone; the services connect as
+  `<name>_app` with `SELECT, INSERT, UPDATE, DELETE` on the tables and `USAGE` on the schema and sequences
+  (`db/init/03-create-app-roles.sh`). A leaked service connection string or an injected statement can change data,
+  not the schema, and cannot `GRANT` another role into the database (the owner could, undoing #78).
+- **Names**: the owner keeps its name, the new role is `<name>_app`: the migrator, the Northwind load and the existing
+  volumes stay as they were. **A password per role**: with one password the services' connection string would become
+  the owner's by changing the user name.
+- **`ALTER DEFAULT PRIVILEGES FOR ROLE <owner>`** (`ON SCHEMAS`, `ON TABLES`, `ON SEQUENCES`) runs at init, before
+  any migration: what the owner's migrations create later is granted at creation. The script also grants the existing
+  objects (psql `\if` on the schema), so it runs by hand on a volume created before #86.
+- **`REVOKE ALL ON DATABASE … FROM PUBLIC`**: also `TEMP`, which `PUBLIC` has by default; the application role creates
+  no object, not even a temporary table.
+- **No C# change**: the services never ran DDL (no `EnsureCreated`/`Migrate`); their raw SQL is DML (`INSERT … ON
+  CONFLICT`, `FOR UPDATE SKIP LOCKED`). Identity columns need no sequence right (a `serial` would).
+- **Tests act as an application role** (`TestDatabase`): every integration test of the seven projects runs with the
+  services' rights; migrating and `TRUNCATE` (owner only) stay with the superuser. `ApplicationRoleTests` keeps the
+  net honest: with the owner's connection it failed, and `DROP TABLE outbox_messages` really dropped the table.
+- Known limit: default privileges reach every table the owner creates, `__EFMigrationsHistory` too; the application
+  role could change the history, not the schema. Closing it needs a `REVOKE` after each migration (no psql in the
+  migrator image).
+- Checked: the script on a throwaway `postgres:18`, fresh (init) and existing volume (by hand, a second run refused);
+  325 integration tests; on compose: the migrator applied nothing as the owner, the services held connections as
+  `<name>_app` only, `ordering_app` was refused `DROP TABLE`, `CREATE TABLE` and `CREATE TEMP TABLE`; order 11081
+  (signed in) and guest order 11082 placed, confirmed and cancelled after the switch: every event published
+  (`attempts = 0`), the notification inbox written as `notification_app`, no permission error in the logs.

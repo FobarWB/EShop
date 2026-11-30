@@ -1,6 +1,6 @@
 ---
 type: topic
-verified: 2026-11-26
+verified: 2026-11-30
 issue: 14
 ---
 
@@ -11,7 +11,8 @@ Related: [UsePostgreSql](../Decisions/UsePostgreSql.md), [Services](../Services/
 ## Key ideas
 
 - **Roles.** Users and groups are one concept, a role; `LOGIN` lets a role connect. Each bounded context has its own
-  role, the owner of its database (`cart` owns `cart`, #78), not the `postgres` superuser. Since PostgreSQL 15 only the
+  owner role (`cart` owns `cart`, #78) and an application role with data rights only (`cart_app`, #86), not the
+  `postgres` superuser. Since PostgreSQL 15 only the
   database owner (or granted roles) can create tables in `public`.
 - **pg_hba.conf** decides who may connect and how (`scram-sha-256` = password, `trust` = no password).
   A forgotten superuser password is reset by switching localhost to `trust`, setting `\password`,
@@ -138,8 +139,22 @@ Related: [UsePostgreSql](../Decisions/UsePostgreSql.md), [Services](../Services/
 - **psql variables in a script** (`-v name=cart`): `:'password'` is a quoted literal, `:"name"` a quoted identifier, so
   `CREATE ROLE :"name" LOGIN PASSWORD :'password'` takes any value safely. Variables are not expanded inside a quoted
   heredoc by bash (`<<'SQL'`), only by psql.
-- **The owner runs both DDL and data** for now; a role with data rights only (`GRANT`, `ALTER DEFAULT PRIVILEGES`) for the
-  services is [#86](https://github.com/FobarWB/EShop/issues/86).
+
+## Owner and application role (#86)
+
+- **Privileges belong to objects**; the owner has all of them and alone may `ALTER`/`DROP` or `GRANT`. `GRANT` on
+  existing objects (`ON ALL TABLES IN SCHEMA`) does not reach tables created later.
+- **`ALTER DEFAULT PRIVILEGES FOR ROLE <creator>`** stores grants for objects that role creates later, per database;
+  `ON SCHEMAS` works before the schema exists (not with `IN SCHEMA`). Checked: grants set at init reached the schema
+  and tables the migration created afterwards.
+- **Identity vs serial**: inserting into a `GENERATED … AS IDENTITY` column needs no right on its sequence; a `serial`
+  column needs `USAGE` on it (`permission denied for sequence s_id_seq`).
+- **`SELECT … FOR UPDATE` needs `UPDATE`**, `INSERT … ON CONFLICT DO UPDATE` needs `INSERT` and `UPDATE`.
+- **`PUBLIC` has `TEMP` on every new database**: any role that may connect can create temporary tables, until
+  `REVOKE ALL ON DATABASE … FROM PUBLIC`. ACL afterwards: `{catalog=CTc/catalog,catalog_app=c/catalog}`.
+- **psql `\gset` and `\if`**: `SELECT EXISTS (…) AS schema_exists \gset` stores the result in a variable,
+  `\if :schema_exists … \endif` runs the block only when true: one script for a fresh and an existing database.
+- **`TRUNCATE` is its own privilege** (not part of `DELETE`); the tests empty tables as the owner.
 
 ## Open questions
 

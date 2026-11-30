@@ -1,6 +1,6 @@
 ---
 type: topic
-verified: 2026-11-25
+verified: 2026-11-30
 issue: 9
 ---
 
@@ -89,6 +89,9 @@ Rules for writing tests: [.claude/rules/testing.md](../../.claude/rules/testing.
 - **The cost is start-up**: CategoryApi took about 30 s in the full parallel run on its container and 5 s alone through
   the override; the difference is the container start and migrations on an empty database, mostly under the load of
   the other projects. For a quick loop on one project (e.g. mutation checks), the override on compose is faster.
+- **The tests act as an application role** (#86): `TestDatabase` migrates as the container's superuser, then creates
+  `<database>_app` with the services' rights; `CreateContext`, `ConnectionString` and the API factory use it,
+  `ResetAsync` (`TRUNCATE`) the superuser. On the override server the tests keep `eshop_test` (no `CREATEROLE`).
 
 ## Keycloak and guest checkout tests (#45)
 
