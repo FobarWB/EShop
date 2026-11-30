@@ -48,7 +48,6 @@ public sealed class GuestOrderPlacedHandler : IMessageHandler
         // Saved by the consumer together with the inbox row: reported once per message.
         _db.OutboxMessages.Add(
             OutboxMessageFactory.Create(
-                CustomerApiOutbox.Producer,
                 CustomerEventTypes.GuestAccountReady,
                 new GuestAccountReady(placed.Email, account.UserId),
                 DateTime.UtcNow

@@ -25,7 +25,7 @@ Ports and database setup are in [AGENTS.md](../../AGENTS.md).
 
 OrderApi publishes `order.placed`, `order.confirmed`, `order.rejected`, `order.cancelled` and `order.guest-placed`,
 CustomerApi `customer.guest-account-ready`, ProductApi `product.changed`, `product.deleted` (#75), `stock.reserved` and
-`stock.rejected` (#76), each through its own transactional outbox (`outbox_messages.producer`) to the topic exchange
+`stock.rejected` (#76), each through the transactional outbox of its database (one publisher per database, #85) to the topic exchange
 `eshop.events`.
 Five consuming services, each queue with its own inbox key, delayed retries and dead letter queue: NotificationService
 (order emails), CustomerApi (guest accounts in Keycloak), OrderApi (attaching guest orders, see

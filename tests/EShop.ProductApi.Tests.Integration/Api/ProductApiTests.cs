@@ -387,7 +387,6 @@ public class ProductApiTests : IClassFixture<ProductApiFactory>, IAsyncLifetime
             await response.Content.ReadFromJsonAsync<ProductResponse>(_cancellationToken)
         ).ShouldNotBeNull();
         var message = (await OutboxAsync()).ShouldHaveSingleItem();
-        message.Producer.ShouldBe(ProductApiOutbox.Producer);
         message.Type.ShouldBe(ProductEventTypes.ProductChanged);
         var changed = Deserialize<ProductChanged>(message);
         changed.ProductId.ShouldBe(created.ProductId);

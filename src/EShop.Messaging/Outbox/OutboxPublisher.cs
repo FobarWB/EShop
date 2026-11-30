@@ -28,19 +28,16 @@ public sealed class OutboxPublisher<TContext> : BackgroundService
 
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly RabbitMqConnection _rabbitMqConnection;
-    private readonly OutboxProducer _producer;
     private readonly ILogger<OutboxPublisher<TContext>> _logger;
 
     public OutboxPublisher(
         IServiceScopeFactory serviceScopeFactory,
         RabbitMqConnection rabbitMqConnection,
-        OutboxProducer producer,
         ILogger<OutboxPublisher<TContext>> logger
     )
     {
         _serviceScopeFactory = serviceScopeFactory;
         _rabbitMqConnection = rabbitMqConnection;
-        _producer = producer;
         _logger = logger;
     }
 
@@ -114,22 +111,20 @@ public sealed class OutboxPublisher<TContext> : BackgroundService
         await using var scope = _serviceScopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TContext>();
 
-        // FOR UPDATE locks the rows until the commit; SKIP LOCKED lets another instance of the service take
-        // the next rows instead of waiting, so no event is published by two instances at once.
-        // Only this producer's rows: another service's publisher would publish them out of their order.
+        // FOR UPDATE locks the rows until the commit; SKIP LOCKED lets a second instance take the next rows
+        // instead of waiting, so no row is published twice. It does not keep their order across instances:
+        // one publisher per database, in one instance (#85).
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        // {0} and {1} become parameters; the table name is no input (see OutboxTable). The columns follow the
+        // {0} becomes a parameter; the table name is no input (see OutboxTable). The columns follow the
         // snake_case naming every service's DbContext uses.
         var sql = $$"""
             SELECT * FROM {{OutboxTable(db)}}
-            WHERE processed_at IS NULL AND producer = {0}
+            WHERE processed_at IS NULL
             ORDER BY occurred_at
-            LIMIT {1}
+            LIMIT {0}
             FOR UPDATE SKIP LOCKED
             """;
-        var messages = await db.Set<OutboxMessage>()
-            .FromSqlRaw(sql, _producer.Name, BatchSize)
-            .ToListAsync(ct);
+        var messages = await db.Set<OutboxMessage>().FromSqlRaw(sql, BatchSize).ToListAsync(ct);
 
         var published = 0;
         Exception? failure = null;

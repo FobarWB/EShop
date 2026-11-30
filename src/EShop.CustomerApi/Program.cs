@@ -33,7 +33,7 @@ builder.Services.AddEShopProblemDetails();
 
 // Guest orders (#45): the consumer creates the account in Keycloak and reports it through the outbox.
 builder.Services.AddEShopMessaging(builder.Configuration);
-builder.Services.AddOutboxPublisher<CustomerDbContext>(CustomerApiOutbox.Producer);
+builder.Services.AddOutboxPublisher<CustomerDbContext>();
 builder.Services.AddMessageConsumer<GuestOrderPlacedHandler, CustomerDbContext>(
     GuestOrdersQueue.Definition
 );

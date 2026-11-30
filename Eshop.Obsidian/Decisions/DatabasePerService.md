@@ -121,8 +121,8 @@ rests on one transaction over three services' data.
   single file no longer loaded into a database created from the current model: `products.revision`, `orders.status`,
   `orders.placed_as_guest` and `order_details.product_name` had been filled by the old migrations. The generator now
   writes the same values.
-- **Open for #78** (moved to [#85](https://github.com/FobarWB/EShop/issues/85)): `outbox_messages.producer`. Each schema has its own outbox table and one publisher, so the column
-  separates nothing; removing it is a model change in three contexts.
+- **Open for #78**, decided in [#85](https://github.com/FobarWB/EShop/issues/85): `outbox_messages.producer` removed, one publisher per database
+  (see [TransactionalOutbox](TransactionalOutbox.md)).
 - Checked: `has-pending-model-changes` for every context, 457 tests, the migrator twice on an empty database (the
   second run applies nothing), both Northwind files loaded with the sequences past the loaded ids.
 - Checked on compose after `down -v`: `docker compose run --rm --build migrator` created the five schemas and nothing in
@@ -148,7 +148,7 @@ rests on one transaction over three services' data.
   its database's owner.
 - Not in #78: the services connect as the owner of their database (DDL and data with one role); a role with data rights
   only, the migrator as the owner, follows in [#86](https://github.com/FobarWB/EShop/issues/86).
-  `outbox_messages.producer` moved to [#85](https://github.com/FobarWB/EShop/issues/85).
+  `outbox_messages.producer` moved to [#85](https://github.com/FobarWB/EShop/issues/85) and removed there.
 - Checked: init script on a throwaway `postgres:18` (`cart` → `catalog`: `permission denied … CONNECT`, a password with a
   quote); 457 tests; on compose after `down -v`: five databases, no table in `public`, the migrator's second run applied
   nothing, each database held connections of its own role only, republish filled both replicas (77 rows each); order

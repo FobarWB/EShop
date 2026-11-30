@@ -129,8 +129,9 @@ coordinator: OrderApi → `order.guest-placed` → CustomerApi (Keycloak user, s
 - **Side effects outside the database stay at least once.** Keycloak calls and emails cannot join the transaction:
   a crash before the commit repeats them. Keycloak's find-or-create is idempotent; a second email is accepted.
 - **Two publishers on one outbox table break the order.** With `FOR UPDATE SKIP LOCKED` no row is published twice,
-  but two services' publishers take different batches, and a later event can overtake an earlier one. Each publisher
-  now takes only its own rows (`outbox_messages.producer`).
+  but two services' publishers take different batches, and a later event can overtake an earlier one. While the
+  services shared a table, `outbox_messages.producer` kept each publisher to its own rows; since #85 each database
+  has one publisher and the column is gone.
 - **Declare in the consumer, not before the host starts.** NotificationService's `TopologyInitializer` stopped the
   process without a broker; an API must keep serving HTTP. The consumer declares its queues in a loop that connects
   again every 5 s.
