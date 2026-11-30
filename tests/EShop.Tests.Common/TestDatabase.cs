@@ -11,6 +11,8 @@ namespace EShop.Tests.Common;
 /// The PostgreSQL database of one test project: created and migrated once per test run, emptied before each test.
 /// By default it lives on a throwaway PostgreSQL container of the project (Testcontainers), removed afterwards;
 /// the environment variable ConnectionStrings__EShopTests points the tests at another server instead.
+/// On the container the tests act as an application role with data rights only, as the services do (#86): code that
+/// needs DDL or a right the services lack fails here. Creating the schema and emptying the tables stay with the owner.
 /// </summary>
 public abstract class TestDatabase<TContext> : IAsyncLifetime
     where TContext : DbContext, IServiceDbContext
@@ -23,6 +25,7 @@ public abstract class TestDatabase<TContext> : IAsyncLifetime
     private string? _databaseName;
     private string? _connectionString;
     private DbContextOptions<TContext>? _options;
+    private DbContextOptions<TContext>? _ownerOptions;
 
     /// <param name="suffix">Appended to the server's database name, e.g. eshop_test_shoppingcart.</param>
     protected TestDatabase(string suffix)
@@ -32,9 +35,10 @@ public abstract class TestDatabase<TContext> : IAsyncLifetime
 
     public string DatabaseName => _databaseName ?? throw NotInitialized();
 
+    // The application role's: for the API under test, publishers and consumers.
     public string ConnectionString => _connectionString ?? throw NotInitialized();
 
-    // Interceptors let a test act in the middle of SaveChanges (see BeforeSaveChangesInterceptor).
+    // As the application role. Interceptors let a test act in the middle of SaveChanges (see BeforeSaveChangesInterceptor).
     public TContext CreateContext(params IInterceptor[] interceptors) =>
         NewContext(
             new DbContextOptionsBuilder<TContext>(_options ?? throw NotInitialized())
@@ -69,23 +73,23 @@ public abstract class TestDatabase<TContext> : IAsyncLifetime
             );
         }
         builder.Database = $"{builder.Database}_{_suffix}";
-
         _databaseName = builder.Database;
-        _connectionString = builder.ConnectionString;
-        // The service's provider settings, so the tests run on the same model and migrations history.
-        var options = new DbContextOptionsBuilder<TContext>();
-        options.UseServiceNpgsql<TContext>(_connectionString);
-        _options = options.Options;
+        _ownerOptions = OptionsFor(builder.ConnectionString);
 
-        await using var db = CreateContext();
-        await CreateSchemaAsync(db, cancellationToken);
+        await using var owner = NewContext(_ownerOptions);
+        await CreateSchemaAsync(owner, cancellationToken);
+        // Only the container's superuser may create a role; a server from ConnectionStrings__EShopTests keeps its role.
+        _connectionString = _container is null
+            ? builder.ConnectionString
+            : await CreateApplicationRoleAsync(owner, builder, cancellationToken);
+        _options = OptionsFor(_connectionString);
     }
 
     // Empties the tables of the context's schema, except its migrations history. CASCADE follows foreign keys,
-    // RESTART IDENTITY resets the id sequences.
+    // RESTART IDENTITY resets the id sequences. As the owner: the application role may not TRUNCATE.
     public async Task ResetAsync(CancellationToken cancellationToken)
     {
-        await using var db = CreateContext();
+        await using var db = NewContext(_ownerOptions ?? throw NotInitialized());
         var tables = await db
             .Database.SqlQuery<string>(
                 $"""
@@ -136,6 +140,41 @@ public abstract class TestDatabase<TContext> : IAsyncLifetime
         _container = new PostgreSqlBuilder("postgres:18").WithDatabase("eshop_test").Build();
         await _container.StartAsync(cancellationToken);
         return _container.GetConnectionString();
+    }
+
+    // The service's provider settings, so the tests run on the same model and migrations history.
+    private static DbContextOptions<TContext> OptionsFor(string connectionString)
+    {
+        var options = new DbContextOptionsBuilder<TContext>();
+        options.UseServiceNpgsql<TContext>(connectionString);
+        return options.Options;
+    }
+
+    // The rights db/init/03-create-app-roles.sh gives the services' role, granted on the migrated schema.
+    private static async Task<string> CreateApplicationRoleAsync(
+        TContext owner,
+        NpgsqlConnectionStringBuilder server,
+        CancellationToken cancellationToken
+    )
+    {
+        var role = $"{server.Database}_app";
+        var password = Guid.NewGuid().ToString("N");
+        var schema = TContext.Schema;
+        // No input: the names are ours and the password hex digits. Roles and GRANT take no parameters.
+        var sql = $"""
+            CREATE ROLE "{role}" LOGIN PASSWORD '{password}';
+            REVOKE ALL ON DATABASE "{server.Database}" FROM PUBLIC;
+            GRANT CONNECT ON DATABASE "{server.Database}" TO "{role}";
+            GRANT USAGE ON SCHEMA "{schema}" TO "{role}";
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{schema}" TO "{role}";
+            GRANT USAGE ON ALL SEQUENCES IN SCHEMA "{schema}" TO "{role}";
+            """;
+        await owner.Database.ExecuteSqlRawAsync(sql, cancellationToken);
+        return new NpgsqlConnectionStringBuilder(server.ConnectionString)
+        {
+            Username = role,
+            Password = password,
+        }.ConnectionString;
     }
 
     private static InvalidOperationException NotInitialized() =>

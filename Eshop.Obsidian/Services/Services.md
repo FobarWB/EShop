@@ -7,9 +7,9 @@ verified: 2026-11-26
 
 [Home](../Home.md)
 
-Each bounded context has its own PostgreSQL database, role and schema of the same name, with its own DbContext
-(#77, #78): `catalog` (ProductApi and CategoryApi), `cart`, `ordering`, `customer`, `notification`; no role may connect
-to another's database ([DatabasePerService](../Decisions/DatabasePerService.md)).
+Each bounded context has its own PostgreSQL database, owner role and schema of the same name, with its own DbContext
+(#77, #78), and an application role `<name>_app` the services connect as (#86): `catalog` (ProductApi and CategoryApi),
+`cart`, `ordering`, `customer`, `notification`; no role may connect to another's database ([DatabasePerService](../Decisions/DatabasePerService.md)).
 Ports and database setup are in [AGENTS.md](../../AGENTS.md).
 
 - [ProductApi](ProductApi.md): products CRUD; owns the stock (reservation, #76).

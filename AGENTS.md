@@ -31,8 +31,9 @@ Roadmap: issue #17. Planning: GitHub Project "Eshop" (owner `FobarWB`).
 | `archive/` | **Archived** SQL Server-era code: `Northwind.Mvc` (not in `EShop.sln`, not built) and `Northwind4SQLServer.sql`. Do not change; see `archive/README.md`. | — |
 | `Eshop.Obsidian/` | Obsidian knowledge vault: service notes, decisions, learning notes | — |
 
-- A database and a role per bounded context (`catalog`, `cart`, `ordering`, `customer`, `notification`, #78), each with
-  its own DbContext, migrations and a schema of the same name (#77); only the owner role may connect to its database.
+- A database per bounded context (`catalog`, `cart`, `ordering`, `customer`, `notification`, #78), each with its own
+  DbContext, migrations and a schema of the same name (#77), and two roles (#86): the owner `<name>` (DDL), used by
+  the migrator only, and `<name>_app` (data rights only), used by the services; no other role may connect.
   ProductApi and CategoryApi share `catalog`. A service's DbContext, entities and migrations
   live in its `Data/` folder, the catalog's in `src/EShop.Catalog.Data/`.
 - The Angular services call relative URLs (`/api/products`); the server that delivered the page forwards them:
@@ -75,7 +76,8 @@ GitHub is the source of truth for progress; do not copy task status into files.
 - Each service reads the connection string of its database, `ConnectionStrings:<Catalog|Cart|Ordering|Customer|Notification>`
   (`IServiceDbContext.ConnectionStringName`). Locally they come from user-secrets (`UserSecretsId` `eshop`, shared by the
   five APIs and NotificationService, so every service sees all five locally; compose gives each container only its own);
-  they are never committed. The passwords are `<NAME>_DB_PASSWORD` in `.env`.
+  they are never committed. They connect as `<name>_app` with `<NAME>_APP_DB_PASSWORD` from `.env`; the owner's
+  `<NAME>_DB_PASSWORD` is for the migrator and `dotnet ef database update --connection` only.
   The same user-secrets hold `RabbitMq:Password` (the value of `RABBITMQ_PASSWORD` in `.env`) for ProductApi, ShoppingCart, OrderApi, CustomerApi and NotificationService,
   and the Keycloak client secrets `KeycloakAdmin:OrderApi:ClientSecret` and `KeycloakAdmin:CustomerApi:ClientSecret`
   (the values of `ORDERAPI_KEYCLOAK_SECRET` and `CUSTOMERAPI_KEYCLOAK_SECRET` in `.env`; Keycloak reads them on realm import).
@@ -133,17 +135,17 @@ Each schema is owned by the EF Core migrations of its DbContext; Northwind data 
 Commands that connect (`database update`) need `--connection '<connection string>'`; without it the factory uses
 `Host=localhost;Database=<schema>` with no password.
 
-First-time setup (the first `docker compose up` creates a role and a database per bounded context, the role `eshop_test`
-with `CREATEDB`, and the role and database `keycloak`, see `db/init/`):
+First-time setup (the first `docker compose up` creates per bounded context a database, its owner and its application
+role, the role `eshop_test` with `CREATEDB`, and the role and database `keycloak`, see `db/init/`):
 
 ```powershell
-Copy-Item .env.example .env          # set the passwords; <NAME>_DB_PASSWORD is the password of the role <name>
+Copy-Item .env.example .env          # set the passwords: <NAME>_DB_PASSWORD of the owner <name>, <NAME>_APP_DB_PASSWORD of <name>_app
 docker compose up -d                 # PostgreSQL + pgAdmin + Keycloak + RabbitMQ + Mailpit; docker compose ps shows them as "healthy"
-dotnet user-secrets set "ConnectionStrings:Catalog" 'Host=localhost;Port=5432;Database=catalog;Username=catalog;Password=<CATALOG_DB_PASSWORD from .env>' --project src/EShop.ProductApi
-dotnet user-secrets set "ConnectionStrings:Cart" 'Host=localhost;Port=5432;Database=cart;Username=cart;Password=<CART_DB_PASSWORD from .env>' --project src/EShop.ProductApi
-dotnet user-secrets set "ConnectionStrings:Ordering" 'Host=localhost;Port=5432;Database=ordering;Username=ordering;Password=<ORDERING_DB_PASSWORD from .env>' --project src/EShop.ProductApi
-dotnet user-secrets set "ConnectionStrings:Customer" 'Host=localhost;Port=5432;Database=customer;Username=customer;Password=<CUSTOMER_DB_PASSWORD from .env>' --project src/EShop.ProductApi
-dotnet user-secrets set "ConnectionStrings:Notification" 'Host=localhost;Port=5432;Database=notification;Username=notification;Password=<NOTIFICATION_DB_PASSWORD from .env>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Catalog" 'Host=localhost;Port=5432;Database=catalog;Username=catalog_app;Password=<CATALOG_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Cart" 'Host=localhost;Port=5432;Database=cart;Username=cart_app;Password=<CART_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Ordering" 'Host=localhost;Port=5432;Database=ordering;Username=ordering_app;Password=<ORDERING_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Customer" 'Host=localhost;Port=5432;Database=customer;Username=customer_app;Password=<CUSTOMER_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
+dotnet user-secrets set "ConnectionStrings:Notification" 'Host=localhost;Port=5432;Database=notification;Username=notification_app;Password=<NOTIFICATION_APP_DB_PASSWORD from .env>' --project src/EShop.ProductApi
 dotnet user-secrets set "RabbitMq:Password" '<RABBITMQ_PASSWORD from .env>' --project src/EShop.ProductApi
 docker compose run --rm --build migrator                                                                   # the five databases
 docker compose cp db/northwind-catalog.sql postgres:/tmp/northwind-catalog.sql                             # empty schemas only
@@ -166,6 +168,9 @@ OrderApi have run (they declare their queues), call `POST /api/products/events/r
   and the next `up` runs `db/init/` again.
 - A volume created before Keycloak was added has no `keycloak` database (init scripts run only on an empty volume):
   `docker compose up -d postgres; docker compose exec postgres bash /docker-entrypoint-initdb.d/02-create-keycloak.sh`.
+- A volume created before #86 has no application roles: add the five `<NAME>_APP_DB_PASSWORD` to `.env`, then
+  `docker compose up -d --wait; docker compose exec postgres bash /docker-entrypoint-initdb.d/03-create-app-roles.sh`
+  (it also grants the existing tables) and point the user-secrets at `<name>_app`.
 - Keycloak keeps its state in the database `keycloak`: the realm file is imported only when the realm does not exist,
   so later changes in the admin console stay, and changes of the file need the realm deleted (or `down -v`).
 - Model change → `dotnet ef migrations add <Name> --project <project>`, with `--output-dir Data/Migrations` for the
@@ -187,9 +192,12 @@ OrderApi have run (they declare their queues), call `POST /api/products/events/r
 Each integration test project starts its own throwaway `postgres:18` container (Testcontainers, `TestDatabase`),
 creates its database there, `eshop_test_<project>` (e.g. `eshop_test_shoppingcart`), applies its service's
 migrations (`TestDatabase<TContext>`) and empties the tables of that schema before each test. The container is removed after the run; no test database or user-secret is needed, locally or in CI.
+The tests act as an application role `eshop_test_<project>_app` with the rights of `db/init/03-create-app-roles.sh`
+(#86): code that needs DDL fails in the tests. Migrating and emptying the tables run as the container's superuser.
 
 Fallback for a machine without Docker, or a quick loop on one project: the environment variable
-`ConnectionStrings__EShopTests` points the tests at another server instead (on compose the role `eshop_test` has `CREATEDB`, `db/init/`).
+`ConnectionStrings__EShopTests` points the tests at another server instead (on compose the role `eshop_test` has `CREATEDB`, `db/init/`);
+there the tests keep that role, which cannot create the application role.
 Only the environment variable is read, not user-secrets, so a forgotten setting cannot silently replace the container:
 
 ```powershell

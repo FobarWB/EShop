@@ -8,14 +8,20 @@
 #   docker compose --profile app down            stop everything (data stays in the named volumes)
 name: eshop
 
-# One database and role per bounded context (#78): the migrator gets all five, each service only its own.
+# One database per bounded context (#78) with two roles (#86): the owner (DDL) for the migrator only, and <name>_app
+# (data rights only) for the services. The migrator gets the five owners, each service only its database's app role.
 # Host "postgres" is the service name on the compose network. GSSAPI is off: the .NET images have no Kerberos library.
 x-databases:
-  catalog: &catalog-db Host=postgres;Port=5432;Database=catalog;Username=catalog;Password=${CATALOG_DB_PASSWORD};GssEncryptionMode=Disable
-  cart: &cart-db Host=postgres;Port=5432;Database=cart;Username=cart;Password=${CART_DB_PASSWORD};GssEncryptionMode=Disable
-  ordering: &ordering-db Host=postgres;Port=5432;Database=ordering;Username=ordering;Password=${ORDERING_DB_PASSWORD};GssEncryptionMode=Disable
-  customer: &customer-db Host=postgres;Port=5432;Database=customer;Username=customer;Password=${CUSTOMER_DB_PASSWORD};GssEncryptionMode=Disable
-  notification: &notification-db Host=postgres;Port=5432;Database=notification;Username=notification;Password=${NOTIFICATION_DB_PASSWORD};GssEncryptionMode=Disable
+  catalog: &catalog-db Host=postgres;Port=5432;Database=catalog;Username=catalog_app;Password=${CATALOG_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  cart: &cart-db Host=postgres;Port=5432;Database=cart;Username=cart_app;Password=${CART_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  ordering: &ordering-db Host=postgres;Port=5432;Database=ordering;Username=ordering_app;Password=${ORDERING_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  customer: &customer-db Host=postgres;Port=5432;Database=customer;Username=customer_app;Password=${CUSTOMER_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  notification: &notification-db Host=postgres;Port=5432;Database=notification;Username=notification_app;Password=${NOTIFICATION_APP_DB_PASSWORD};GssEncryptionMode=Disable
+  catalog-owner: &catalog-owner-db Host=postgres;Port=5432;Database=catalog;Username=catalog;Password=${CATALOG_DB_PASSWORD};GssEncryptionMode=Disable
+  cart-owner: &cart-owner-db Host=postgres;Port=5432;Database=cart;Username=cart;Password=${CART_DB_PASSWORD};GssEncryptionMode=Disable
+  ordering-owner: &ordering-owner-db Host=postgres;Port=5432;Database=ordering;Username=ordering;Password=${ORDERING_DB_PASSWORD};GssEncryptionMode=Disable
+  customer-owner: &customer-owner-db Host=postgres;Port=5432;Database=customer;Username=customer;Password=${CUSTOMER_DB_PASSWORD};GssEncryptionMode=Disable
+  notification-owner: &notification-owner-db Host=postgres;Port=5432;Database=notification;Username=notification;Password=${NOTIFICATION_DB_PASSWORD};GssEncryptionMode=Disable
 
 # Shared settings of the API containers (YAML anchor, merged with <<: below).
 x-api: &api
@@ -47,12 +53,17 @@ services:
     image: postgres:18
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      # Read by db/init/ on the first start: one role per database.
+      # Read by db/init/ on the first start: the owner and the application role of each database.
       CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Set CATALOG_DB_PASSWORD in .env}
       CART_DB_PASSWORD: ${CART_DB_PASSWORD:?Set CART_DB_PASSWORD in .env}
       ORDERING_DB_PASSWORD: ${ORDERING_DB_PASSWORD:?Set ORDERING_DB_PASSWORD in .env}
       CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD:?Set CUSTOMER_DB_PASSWORD in .env}
       NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?Set NOTIFICATION_DB_PASSWORD in .env}
+      CATALOG_APP_DB_PASSWORD: ${CATALOG_APP_DB_PASSWORD:?Set CATALOG_APP_DB_PASSWORD in .env}
+      CART_APP_DB_PASSWORD: ${CART_APP_DB_PASSWORD:?Set CART_APP_DB_PASSWORD in .env}
+      ORDERING_APP_DB_PASSWORD: ${ORDERING_APP_DB_PASSWORD:?Set ORDERING_APP_DB_PASSWORD in .env}
+      CUSTOMER_APP_DB_PASSWORD: ${CUSTOMER_APP_DB_PASSWORD:?Set CUSTOMER_APP_DB_PASSWORD in .env}
+      NOTIFICATION_APP_DB_PASSWORD: ${NOTIFICATION_APP_DB_PASSWORD:?Set NOTIFICATION_APP_DB_PASSWORD in .env}
       ESHOP_TEST_DB_PASSWORD: ${ESHOP_TEST_DB_PASSWORD:?Set ESHOP_TEST_DB_PASSWORD in .env}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set KEYCLOAK_DB_PASSWORD in .env}
     ports:
@@ -171,12 +182,12 @@ services:
       context: .
       dockerfile: db/migrator/Dockerfile
     environment:
-      # Each bundle connects as the owner of its database.
-      ConnectionStrings__Catalog: *catalog-db
-      ConnectionStrings__Cart: *cart-db
-      ConnectionStrings__Ordering: *ordering-db
-      ConnectionStrings__Customer: *customer-db
-      ConnectionStrings__Notification: *notification-db
+      # Each bundle connects as the owner of its database: the only role allowed DDL (#86).
+      ConnectionStrings__Catalog: *catalog-owner-db
+      ConnectionStrings__Cart: *cart-owner-db
+      ConnectionStrings__Ordering: *ordering-owner-db
+      ConnectionStrings__Customer: *customer-owner-db
+      ConnectionStrings__Notification: *notification-owner-db
     depends_on:
       postgres:
         condition: service_healthy
